@@ -1,1 +1,21 @@
-# PROJETO_VET
+# Portal de Exames · ambiente de teste
+
+Requer Node.js 25, sem dependências externas. Na pasta `portal-vet-teste`, execute `node server.mjs` e abra http://127.0.0.1:4177. Ctrl+C encerra o servidor. Os cadastros ficam em `data/teste.sqlite`.
+
+A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente dados e arquivos fictícios. Para testar o primeiro laudo, use `amostras/laudo-ficticio.pdf` e, se quiser testar ampliação, uma imagem fictícia JPG, PNG ou WebP.
+
+1. Entre como Veterinária. Crie um ultrassom fictício para Ekovet e publique o PDF.
+2. Saia e entre como Ekovet. Abra o exame e o PDF.
+3. Entre como Outra clínica e tente abrir o mesmo endereço de exame e de arquivo. Ambos devem retornar 404.
+4. Volte à conta Veterinária, abra o histórico do animal e registre outro exame usando o cadastro existente.
+
+Para testar com um iPad ou celular na mesma rede privada, execute `$env:VET_TEST_HOST = '0.0.0.0'; node server.mjs` no PowerShell e abra `http://IP-DO-PC:4177` no outro aparelho. O servidor usa HTTP e credenciais de demonstração. Use apenas em rede privada e com dados fictícios. Depois, encerre o servidor e execute `Remove-Item Env:VET_TEST_HOST` para voltar ao modo local.
+
+Este marco cobre cadastro rápido, pedidos, publicação e consulta de laudos e imagens, histórico e isolamento por conta. WhatsApp, financeiro e substituição de laudo ficam para as próximas etapas.
+
+
+## Prontuário e tutores
+
+Em **Tutores**, cadastre ou busque pelo nome ou telefone. Abra a ficha para ver os animais e os exames de cada um. Use **Registrar exame** para aproveitar o tutor, ou abra a ficha do animal e use **Registrar outro exame**. Na lista de exames, **Abrir prontuário** mostra o motivo e os exames anteriores disponíveis para a conta. Abra a página do PDF pelo botão **Abrir laudo**.
+
+Se a porta 4177 estiver em uso por outra instância, feche-a ou defina VET_TEST_PORT para 4179 antes de iniciar.
