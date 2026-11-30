@@ -19,3 +19,12 @@ Este marco cobre cadastro rápido, pedidos, publicação e consulta de laudos e 
 Em **Tutores**, cadastre ou busque pelo nome ou telefone. Abra a ficha para ver os animais e os exames de cada um. Use **Registrar exame** para aproveitar o tutor, ou abra a ficha do animal e use **Registrar outro exame**. Na lista de exames, **Abrir prontuário** mostra o motivo e os exames anteriores disponíveis para a conta. Abra a página do PDF pelo botão **Abrir laudo**.
 
 Se a porta 4177 estiver em uso por outra instância, feche-a ou defina VET_TEST_PORT para 4179 antes de iniciar.
+
+## Desenvolvimento com o Codex no VS Code
+
+1. Abra a pasta raiz do projeto em **Arquivo → Abrir Pasta**.
+2. Abra o painel **Codex** e peça que ele leia o [AGENTS.md](AGENTS.md), este README e o [contexto do projeto](docs/projeto.md).
+3. Revise o plano antes de aprovar as mudanças. Depois, revise o diff e os resultados dos testes no painel **Controle do Código-Fonte**.
+4. Autorize commit e push quando estiver satisfeito com a entrega. O Codex deve apresentar no chat um relatório da versão após cada commit.
+
+O repositório é público. Use somente dados fictícios e confira a seleção de arquivos antes de publicar.

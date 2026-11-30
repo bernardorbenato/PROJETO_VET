@@ -1,3 +1,24 @@
+# Dados locais e arquivos enviados
 data/
+uploads/
+backups/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+
+# Dependências e saídas geradas
+node_modules/
+coverage/
+dist/
+.cache/
+
+# Configuração local e credenciais
 .env
 .env.*
+!.env.example
+*.pem
+*.key
