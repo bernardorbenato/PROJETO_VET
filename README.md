@@ -11,7 +11,7 @@ A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente da
 
 Para testar com um iPad ou celular na mesma rede privada, execute `$env:VET_TEST_HOST = '0.0.0.0'; node server.mjs` no PowerShell e abra `http://IP-DO-PC:4177` no outro aparelho. O servidor usa HTTP e credenciais de demonstração. Use apenas em rede privada e com dados fictícios. Depois, encerre o servidor e execute `Remove-Item Env:VET_TEST_HOST` para voltar ao modo local.
 
-Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico e isolamento por conta. WhatsApp e financeiro ficam para as próximas etapas.
+Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
 
 
 ## Prontuário e tutores
@@ -29,6 +29,18 @@ O servidor recebe o envio completo antes de validar o tipo, a assinatura inicial
 Para executar os testes locais, use `node --test tests/substituir-laudo.test.mjs`. Eles iniciam uma cópia temporária do servidor com banco e arquivos fictícios, sem usar `data/teste.sqlite` do projeto. As verificações cobrem troca dos bytes por HTTP, histórico e imagens, envio inválido e interrompido, falha de gravação, permissões e HTTP 404 por links diretos de outra clínica.
 
 **Teste no iPad: pendente.** Validar seleção do PDF, envio, reabertura do laudo corrigido e recuperação após perda de conexão. A validação no celular da clínica também permanece pendente.
+
+## Financeiro por clínica e mês
+
+Entre como **Veterinária** e abra **Financeiro**. Escolha a clínica e o mês de realização. Os totais **Total conferido**, **Recebido** e **Em aberto** se referem aos exames realizados no mês selecionado, independentemente da data da baixa ou da publicação do laudo. Um exame de dezembro recebido em janeiro aparece como recebido no fechamento de dezembro. A tela e as ações financeiras são exclusivas da veterinária; clínicas e veterinários autônomos recebem HTTP 404 ao tentar essas rotas.
+
+Todos os exames antigos e os novos pedidos começam **A conferir**, sem valor, data de realização ou baixa presumidos. Essa lista é exibida por clínica, inclui todos os meses, fica fora dos totais e não permite baixa. Abra o prontuário e, em **Financeiro do exame**, informe a data de realização, o valor acordado e a situação confirmada (**Em aberto** ou **Já recebido**). A data de criação do pedido é preservada. Os valores são guardados em centavos inteiros; use vírgula ou ponto decimal, até duas casas e sem separador de milhar. Zero só é considerado quando informado e confirmado.
+
+Para receber parte do mês, marque somente os exames pagos e use **Dar baixa nos selecionados**. Cada exame marcado é quitado integralmente. A validação de todos os IDs, clínica, mês e situação acontece no servidor, dentro da mesma transação. Se qualquer exame for inválido ou uma gravação falhar, nenhuma alteração do lote é mantida. Repetir uma baixa não duplica valores nem altera o estado ou a data dos exames já recebidos; em uma seleção mista, apenas os exames ainda em aberto são atualizados.
+
+A data da baixa é a data em que o recebimento foi registrado no sistema, inclusive na conferência de um exame antigo já recebido. Ela não pretende reconstruir uma data histórica desconhecida de pagamento. Depois de recebido, os dados financeiros do exame ficam bloqueados para alteração nesta etapa. Prontuário, PDFs, imagens e ordenação dos exames não são modificados pela conferência ou pela baixa.
+
+Execute `node --test` para rodar os testes de Financeiro e de substituição de PDF. Eles usam cópias temporárias do servidor e bancos fictícios, sem alterar o banco do projeto. A validação do Financeiro no iPad permanece **pendente**, incluindo filtro mensal, conferência, seleção dos exames, baixa e recuperação após perda de conexão.
 
 ## Desenvolvimento com o Codex no VS Code
 

@@ -52,6 +52,8 @@ function page(title, body, user) {
     input,select,textarea{width:100%;min-width:0;border:1px solid #809a97;background:white;color:inherit}
     button,.button{display:inline-block;border:0;background:#116352;color:white;text-decoration:none;cursor:pointer;font-weight:650}
     header button{background:#daeae7;color:#103638}a{color:#075748}img{max-width:100%;height:auto}
+    .table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #cfdfdc}
+    input[type=checkbox]{width:24px;height:24px;flex-shrink:0}td label{display:flex;align-items:center;gap:8px;font-weight:400}
     .status{background:#e5f3ee;padding:4px 10px;border-radius:20px;font-weight:600}.muted{color:#425e62}p{overflow-wrap:anywhere}
   </style>
   <header><a href="/">Portal de Exames</a>${user ? `<form method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}</header>
@@ -93,6 +95,153 @@ function formatDate(value) {
   return new Date(value.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', {
     timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short'
   });
+}
+
+const clinicIds = new Set(['ekovet', 'outra-clinica']);
+const money = cents => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+const day = value => value.split('-').reverse().join('/');
+const financialLabels = { a_conferir: 'A conferir', em_aberto: 'Em aberto', recebido: 'Recebido' };
+const validMonth = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+const validDay = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value) &&
+  new Date(value + 'T12:00:00Z').toISOString().slice(0, 10) === value;
+const recordedNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+function currentMonth() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit'
+  }).formatToParts(new Date());
+  return parts.find(part => part.type === 'year').value + '-' + parts.find(part => part.type === 'month').value;
+}
+
+function financialFilter(params, defaults = false) {
+  const clinic = String(params.get('clinica') ?? (defaults ? 'ekovet' : ''));
+  const month = String(params.get('mes') ?? (defaults ? currentMonth() : ''));
+  if (params.getAll('clinica').length > 1 || params.getAll('mes').length > 1 ||
+      !clinicIds.has(clinic) || !validMonth(month)) throw error('Escolha uma clínica e um mês válidos.');
+  return { clinic, month };
+}
+
+function financeUrl(clinic, month) {
+  return '/financeiro?' + new URLSearchParams({ clinica: clinic, mes: month });
+}
+
+function valueInCents(value) {
+  const match = /^(0|[1-9]\d{0,8})(?:[,.](\d{1,2}))?$/.exec(value);
+  if (!match) throw error('Informe um valor não negativo, com até duas casas decimais e sem separador de milhar.');
+  return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+}
+
+function financialSection(exam) {
+  if (!clinicIds.has(exam.solicitante)) return '';
+  const received = exam.financeiro_situacao === 'recebido';
+  return `<section id="financeiro"><h2>Financeiro do exame</h2>
+    <p>Situação: <strong>${esc(financialLabels[exam.financeiro_situacao])}</strong></p>
+    ${received ? `<p>Realizado em ${day(exam.data_exame)} · ${money(exam.valor_centavos)}</p>
+    <p>Baixa registrada em ${formatDate(exam.baixado_em)}.</p>` : `<form method="post" action="/exames/${exam.id}/conferir-financeiro">
+    <label>Data de realização<input type="date" name="data_exame" value="${esc(exam.data_exame ?? '')}" required></label>
+    <label>Valor acordado (R$)<input name="valor" inputmode="decimal" maxlength="12" placeholder="150,00" value="${exam.valor_centavos == null ? '' : (exam.valor_centavos / 100).toFixed(2).replace('.', ',')}" required></label>
+    <label>Situação confirmada<select name="situacao"><option value="em_aberto">Em aberto</option><option value="recebido">Já recebido</option></select></label>
+    <p>Confira os dados antes de salvar. Valores e datas desconhecidos não entram nos totais.</p>
+    <button>Confirmar dados financeiros</button></form>`}
+    <p><a href="${esc(financeUrl(exam.solicitante, exam.data_exame?.slice(0, 7) ?? currentMonth()))}">Consultar mês da clínica</a></p></section>`;
+}
+
+async function confirmFinancial(req, res, id) {
+  const form = await formData(req);
+  if (['data_exame', 'valor', 'situacao'].some(name => form.getAll(name).length !== 1)) {
+    throw error('Confira a data, o valor e a situação do exame.');
+  }
+  const date = String(form.get('data_exame')).trim();
+  const status = String(form.get('situacao'));
+  if (!validDay(date) || !['em_aberto', 'recebido'].includes(status)) throw error('Confira a data e a situação do exame.');
+  const cents = valueInCents(String(form.get('valor')).trim());
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const exam = get('SELECT * FROM exames WHERE id = ?', id);
+    if (!exam || !clinicIds.has(exam.solicitante)) throw error('Exame de clínica não encontrado.', 404);
+    if (exam.financeiro_situacao === 'recebido') {
+      if (exam.data_exame !== date || exam.valor_centavos !== cents || status !== 'recebido') {
+        throw error('Os dados de um exame recebido não podem ser alterados nesta etapa.', 409);
+      }
+    } else {
+      run('UPDATE exames SET data_exame = ?, valor_centavos = ?, financeiro_situacao = ?, baixado_em = ? WHERE id = ?',
+        date, cents, status, status === 'recebido' ? recordedNow() : null, id);
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+  redirect(res, '/exames/' + id + '#financeiro');
+}
+
+function financePage(params) {
+  const { clinic, month } = financialFilter(params, true);
+  const baseQuery = 'SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.solicitante = ?';
+  const exams = all(baseQuery + ` AND substr(e.data_exame, 1, 7) = ? AND e.valor_centavos IS NOT NULL
+    AND e.financeiro_situacao IN ('em_aberto', 'recebido') ORDER BY e.data_exame, e.id`, clinic, month);
+  const unconfirmed = all(baseQuery + " AND e.financeiro_situacao = 'a_conferir' ORDER BY e.id DESC", clinic);
+  const total = status => exams.filter(exam => !status || exam.financeiro_situacao === status)
+    .reduce((sum, exam) => sum + exam.valor_centavos, 0);
+  const options = [...accounts].filter(([id]) => clinicIds.has(id)).map(([id, label]) =>
+    `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  const rows = exams.map(exam => `<tr><td>${exam.financeiro_situacao === 'em_aberto'
+    ? `<label><input type="checkbox" name="exames" value="${exam.id}">Selecionar exame ${exam.id}</label>` : '—'}</td>
+    <td>${day(exam.data_exame)}</td><td><a href="/exames/${exam.id}">${esc(exam.nome)}</a></td>
+    <td>${esc(exam.tutor)}</td><td>${esc(exam.tipo)}</td><td>${money(exam.valor_centavos)}</td>
+    <td>${esc(financialLabels[exam.financeiro_situacao])}${exam.baixado_em ? '<br>Baixa em ' + formatDate(exam.baixado_em) : ''}</td></tr>`).join('');
+  return `<p><a href="/">Voltar aos exames</a></p><section><form action="/financeiro">
+    <label>Clínica<select name="clinica">${options}</select></label>
+    <label>Mês de realização<input type="month" name="mes" value="${month}" required></label><button>Consultar</button></form></section>
+    <section><h2>Totais dos exames do mês selecionado</h2><p>Mês de realização: ${month.slice(5)}/${month.slice(0, 4)} · ${esc(accounts.get(clinic))}</p>
+    <p><strong>Total conferido:</strong> ${money(total())}</p>
+    <p><strong>Recebido:</strong> ${money(total('recebido'))}</p>
+    <p><strong>Em aberto:</strong> ${money(total('em_aberto'))}</p>
+    <p>Os totais seguem a data de realização do exame, mesmo quando a baixa foi registrada em outro mês.</p></section>
+    <section><h2>Exames do mês selecionado</h2>${exams.length ? `<form method="post" action="/financeiro/baixar">
+    <input type="hidden" name="clinica" value="${clinic}"><input type="hidden" name="mes" value="${month}">
+    <div class="table-scroll"><table><thead><tr><th>Baixa</th><th>Realização</th><th>Animal</th><th>Tutor</th><th>Tipo</th><th>Valor</th><th>Situação</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    <p>Confira os exames selecionados. A baixa quita o valor integral de cada exame marcado.</p>
+    <button ${exams.some(exam => exam.financeiro_situacao === 'em_aberto') ? '' : 'disabled'}>Dar baixa nos selecionados</button></form>`
+    : '<p>Nenhum exame conferido neste mês.</p>'}</section>
+    <section><h2>A conferir nesta clínica (${unconfirmed.length})</h2>
+    <p>Esta lista inclui todos os meses. Os exames a conferir ficam fora dos totais e bloqueados para baixa.</p>
+    ${unconfirmed.map(exam => `<article>${esc(exam.nome)} · ${esc(exam.tutor)} · ${esc(exam.tipo)}
+    <a href="/exames/${exam.id}#financeiro">Conferir dados do exame ${exam.id}</a></article>`).join('') || '<p>Nenhum exame a conferir.</p>'}</section>`;
+}
+
+async function settleSelected(req, res) {
+  const form = await formData(req);
+  const { clinic, month } = financialFilter(form);
+  const selected = form.getAll('exames').map(String);
+  if (!selected.length || selected.length > 5000 || new Set(selected).size !== selected.length ||
+      selected.some(id => !/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)))) {
+    throw error('Selecione exames válidos, sem repetições.');
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Validate the complete selection under the same transaction before any write.
+    const exams = selected.map(id => get('SELECT * FROM exames WHERE id = ?', id));
+    if (exams.some(exam => !exam || exam.solicitante !== clinic || !exam.data_exame ||
+        exam.data_exame.slice(0, 7) !== month || !validDay(exam.data_exame) ||
+        !Number.isSafeInteger(exam.valor_centavos) || exam.valor_centavos < 0 ||
+        !['em_aberto', 'recebido'].includes(exam.financeiro_situacao) ||
+        (exam.financeiro_situacao === 'recebido' && !exam.baixado_em))) {
+      throw error('A seleção contém exame de outra clínica, mês ou situação inválida. Nenhuma baixa foi aplicada.', 409);
+    }
+    const open = exams.filter(exam => exam.financeiro_situacao === 'em_aberto');
+    const timestamp = open.length ? recordedNow() : null;
+    for (const exam of open) {
+      if (!run("UPDATE exames SET financeiro_situacao = 'recebido', baixado_em = ? WHERE id = ? AND financeiro_situacao = 'em_aberto'",
+        timestamp, exam.id).changes) throw error('A situação de um exame mudou. Nenhuma baixa foi aplicada.', 409);
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+  redirect(res, financeUrl(clinic, month));
 }
 
 function examCard(exam) {
@@ -176,6 +325,7 @@ function chart(exam, user) {
     <h3>Motivo do exame</h3><p>${esc(exam.motivo)}</p>
     <a class="button" href="/exames/${exam.id}/laudo">${exam.publicado ? 'Abrir laudo' : 'Anexar e publicar laudo'}</a>
     ${user === 'admin' ? `<p><a href="/animais/${exam.animal}">Ver histórico completo do animal</a></p>` : ''}</section>
+    ${user === 'admin' ? financialSection(exam) : ''}
     <h2>Exames anteriores</h2>
     ${previous.map(item => examCard(item)).join('') || '<p>Nenhum exame anterior disponível.</p>'}`;
 }
@@ -290,6 +440,26 @@ if (!all('PRAGMA table_info(animais)').some(column => column.name === 'tutor_id'
   `);
 }
 
+const financialColumns = [
+  ['data_exame', 'TEXT'],
+  ['valor_centavos', "INTEGER CHECK (valor_centavos IS NULL OR (typeof(valor_centavos) = 'integer' AND valor_centavos BETWEEN 0 AND 99999999999))"],
+  ['financeiro_situacao', "TEXT NOT NULL DEFAULT 'a_conferir' CHECK (financeiro_situacao IN ('a_conferir', 'em_aberto', 'recebido'))"],
+  ['baixado_em', 'TEXT']
+];
+const existingExamColumns = new Set(all('PRAGMA table_info(exames)').map(column => column.name));
+if (financialColumns.some(([name]) => !existingExamColumns.has(name))) {
+  db.exec('BEGIN');
+  try {
+    for (const [name, definition] of financialColumns) {
+      if (!existingExamColumns.has(name)) db.exec('ALTER TABLE exames ADD COLUMN ' + name + ' ' + definition);
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+}
+
 const host = process.env.VET_TEST_HOST || '127.0.0.1';
 const port = Number(process.env.VET_TEST_PORT || 4177);
 createServer(async (req, res) => {
@@ -329,17 +499,27 @@ createServer(async (req, res) => {
       const exams = user === 'admin'
         ? all(query + ' ORDER BY e.publicado ASC, e.id DESC')
         : all(query + ' WHERE e.publicado = 1 AND e.solicitante = ? ORDER BY e.id DESC', user);
-      return send(res, 200, page('Exames', `${user === 'admin' ? '<a class="button" href="/novo">Novo exame</a> <a href="/tutores">Tutores</a>' : ''}
+      return send(res, 200, page('Exames', `${user === 'admin' ? '<a class="button" href="/novo">Novo exame</a> <a href="/tutores">Tutores</a> <a href="/financeiro">Financeiro</a>' : ''}
         ${exams.map(examCard).join('') || '<section>Nenhum exame disponível.</section>'}`, user));
+    }
+    if (path === '/financeiro' || path === '/financeiro/baixar') {
+      if (user !== 'admin') throw error('Página não encontrada.', 404);
+      if (path === '/financeiro' && req.method === 'GET') return send(res, 200, page('Financeiro', financePage(url.searchParams), user));
+      if (path === '/financeiro/baixar' && req.method === 'POST') return await settleSelected(req, res);
+      throw error('Página não encontrada.', 404);
     }
     if (path === '/novo' && req.method === 'GET' && user === 'admin') {
       return send(res, 200, page('Novo exame', newExam(Number(url.searchParams.get('animal')), Number(url.searchParams.get('tutor'))), user));
     }
     if (path === '/exames' && req.method === 'POST' && user === 'admin') return await createExam(req, res);
-    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf)?$/);
+    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro)?$/);
     if (examPath) {
       const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
       if (!allowed(user, exam)) throw error('Exame não encontrado.', 404);
+      if (examPath[2] === '/conferir-financeiro' && req.method === 'POST') {
+        if (user !== 'admin') throw error('Página não encontrada.', 404);
+        return await confirmFinancial(req, res, exam.id);
+      }
       if (examPath[2] === '/substituir-pdf' && req.method === 'POST') {
         if (user !== 'admin') throw error('Página não encontrada.', 404);
         return await replacePdf(req, res, exam);
