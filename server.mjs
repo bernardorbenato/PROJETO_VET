@@ -213,11 +213,45 @@ function examDetail(exam, user) {
     ${user === 'admin' ? `<a href="/animais/${exam.animal}">Histórico do animal</a>` : ''}</section>
     ${pdf ? `<section><h2>Laudo publicado</h2><a class="button" href="/arquivos/${pdf.id}">Abrir PDF</a>
       ${images.map((img, i) => `<p><a href="/arquivos/${img.id}"><img loading="lazy" src="/arquivos/${img.id}" alt="Ampliar imagem ${i + 1}"></a></p>`).join('')}</section>` : ''}
+    ${user === 'admin' && exam.publicado && pdf ? `<section><h2>Substituir PDF</h2>
+    <form method="post" enctype="multipart/form-data" action="/exames/${exam.id}/substituir-pdf">
+    <label>PDF corrigido<input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
+    <p>As imagens anexadas serão mantidas. O PDF atual será substituído após a validação do envio, sem guardar versões anteriores.</p>
+    <p class="muted">Use arquivos fictícios. Limite de 25 MB por envio.</p><button>Substituir PDF</button></form></section>` : ''}
     ${user === 'admin' && !exam.publicado ? `<section><h2>Publicar laudo</h2>
     <form method="post" enctype="multipart/form-data" action="/exames/${exam.id}/publicar">
     <label>Laudo em PDF<input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
     <label>Imagens separadas<input type="file" name="imagens" accept="image/jpeg,image/png,image/webp" multiple></label>
     <p class="muted">Use arquivos fictícios. Limite de 25 MB por envio.</p><button>Publicar</button></form></section>` : ''}`;
+}
+
+async function replacePdf(req, res, exam) {
+  const pdf = get('SELECT id FROM arquivos WHERE exame = ? AND tipo = ? ORDER BY id LIMIT 1', exam.id, 'application/pdf');
+  if (!exam.publicado || !pdf) throw error('Este exame ainda não tem um PDF publicado para substituir.', 409);
+  const form = await formData(req);
+  const file = form.get('pdf');
+  if (form.getAll('pdf').length !== 1 || !(file instanceof File) ||
+      file.type !== 'application/pdf' || !file.size) {
+    throw error('Anexe um único PDF corrigido, com conteúdo.');
+  }
+  const bytes = Buffer.from(await file.arrayBuffer());
+  // Check both ends; the MIME type alone also accepts renamed or truncated files.
+  if (!/^%PDF-(?:1\.[0-7]|2\.0)[\r\n]/.test(bytes.subarray(0, 16).toString('latin1')) ||
+      !/%%EOF[\t\n\f\r ]*$/.test(bytes.subarray(-1024).toString('latin1'))) {
+    throw error('O arquivo não contém um PDF completo.');
+  }
+  db.exec('BEGIN');
+  try {
+    if (!run('UPDATE arquivos SET bytes = ? WHERE id = ? AND exame = ? AND tipo = ?',
+      bytes, pdf.id, exam.id, 'application/pdf').changes) {
+      throw error('O PDF publicado não foi encontrado para substituição.', 409);
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+  redirect(res, '/exames/' + exam.id + '/laudo?pdf=substituido');
 }
 
 async function publish(req, res, id) {
@@ -302,14 +336,20 @@ createServer(async (req, res) => {
       return send(res, 200, page('Novo exame', newExam(Number(url.searchParams.get('animal')), Number(url.searchParams.get('tutor'))), user));
     }
     if (path === '/exames' && req.method === 'POST' && user === 'admin') return await createExam(req, res);
-    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo)?$/);
+    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf)?$/);
     if (examPath) {
       const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
       if (!allowed(user, exam)) throw error('Exame não encontrado.', 404);
+      if (examPath[2] === '/substituir-pdf' && req.method === 'POST') {
+        if (user !== 'admin') throw error('Página não encontrada.', 404);
+        return await replacePdf(req, res, exam);
+      }
       if (examPath[2] === '/publicar' && req.method === 'POST' && user === 'admin') return await publish(req, res, exam.id);
       if (!examPath[2] && req.method === 'GET') return send(res, 200, page('Prontuário de ' + exam.nome, chart(exam, user), user));
       if (examPath[2] === '/laudo' && req.method === 'GET') {
-        return send(res, 200, page('Laudo · ' + exam.nome, `<p><a href="/exames/${exam.id}">Voltar ao prontuário</a></p>` + examDetail(exam, user), user));
+        const notice = user === 'admin' && url.searchParams.get('pdf') === 'substituido'
+          ? '<p role="status">PDF substituído. As imagens anexadas foram mantidas.</p>' : '';
+        return send(res, 200, page('Laudo · ' + exam.nome, `<p><a href="/exames/${exam.id}">Voltar ao prontuário</a></p>` + notice + examDetail(exam, user), user));
       }
     }
     const tutorPath = path.match(/^\/tutores\/(\d+)$/);
