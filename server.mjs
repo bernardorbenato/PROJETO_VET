@@ -240,14 +240,111 @@ async function confirmFinancial(req, res, id) {
   redirect(res, '/exames/' + id + '#financeiro');
 }
 
-function financePage(params) {
-  const { clinic, month } = financialFilter(params, true);
-  const baseQuery = 'SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.solicitante = ?';
-  const exams = all(baseQuery + ` AND substr(e.data_exame, 1, 7) = ? AND e.valor_centavos IS NOT NULL
+function monthlyFinance(params, defaults = false) {
+  const { clinic, month } = financialFilter(params, defaults);
+  const exams = all(`SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal
+    WHERE e.solicitante = ? AND substr(e.data_exame, 1, 7) = ? AND e.valor_centavos IS NOT NULL
     AND e.financeiro_situacao IN ('em_aberto', 'recebido') ORDER BY e.data_exame, e.id`, clinic, month);
-  const unconfirmed = all(baseQuery + " AND e.financeiro_situacao = 'a_conferir' ORDER BY e.id DESC", clinic);
-  const total = status => exams.filter(exam => !status || exam.financeiro_situacao === status)
-    .reduce((sum, exam) => sum + exam.valor_centavos, 0);
+  const totals = exams.reduce((sums, exam) => {
+    sums.total += exam.valor_centavos;
+    sums[exam.financeiro_situacao] += exam.valor_centavos;
+    return sums;
+  }, { total: 0, recebido: 0, em_aberto: 0 });
+  return { clinic, month, exams, totals };
+}
+
+async function financePdf({ clinic, month, exams, totals }) {
+  // Load only for export; the other temporary-server suites do not need PDFKit.
+  const { PDFDocument } = await import('pdfkit');
+  const generatedAt = formatDate(recordedNow());
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 40,
+      info: { Title: 'Fechamento mensal', Author: 'Portal de Exames' } });
+    const chunks = [];
+    doc.on('data', chunk => chunks.push(chunk));
+    doc.once('end', () => resolve(Buffer.concat(chunks)));
+    doc.once('error', reject);
+    try {
+      const left = 40;
+      const width = doc.page.width - left * 2;
+      const bottom = doc.page.height - 60;
+      const columns = [
+        { label: 'Realização', width: 78 },
+        { label: 'Tutor', width: 164 },
+        { label: 'Veterinário\nsolicitante', width: 118 },
+        { label: 'Valor', width: 82, align: 'right' },
+        { label: 'Situação', width: width - 442 }
+      ];
+      let pageNumber = 0;
+      let y;
+      function startPage() {
+        if (pageNumber) doc.addPage();
+        pageNumber++;
+        doc.fillColor('#172c3b').font('Helvetica-Bold').fontSize(18)
+          .text('Fechamento mensal', left, 40, { width });
+        doc.font('Helvetica').fontSize(11).text(accounts.get(clinic), left, 67, { width });
+        doc.fontSize(9).fillColor('#415563').text(
+          'Mês de realização: ' + month.slice(5) + '/' + month.slice(0, 4) + ' | Gerado em: ' + generatedAt,
+          left, 87, { width });
+        doc.fontSize(8).text('Página ' + pageNumber, left, doc.page.height - 52, { width, align: 'right', lineBreak: false });
+        y = 115;
+        if (pageNumber === 1) {
+          doc.font('Helvetica-Bold').fontSize(10).fillColor('#172c3b')
+            .text('Totais dos exames do mês selecionado', left, y, { width });
+          y += 20;
+          for (const [label, value] of [['Total conferido', totals.total], ['Recebido', totals.recebido], ['Em aberto', totals.em_aberto]]) {
+            doc.font('Helvetica').text(label + ': ' + money(value), left, y, { width });
+            y += 16;
+          }
+          const note = 'Exames A conferir ficam fora deste relatório e dos totais. Os totais seguem o mês de realização, mesmo quando a baixa ocorre em outro mês.';
+          doc.fontSize(8).fillColor('#415563');
+          const noteHeight = doc.heightOfString(note, { width, lineGap: 1 });
+          doc.text(note, left, y + 4, { width, lineGap: 1 });
+          y += noteHeight + 20;
+        }
+        doc.rect(left, y, width, 34).fill('#e8eff3');
+        doc.font('Helvetica-Bold').fontSize(9).fillColor('#172c3b');
+        let x = left;
+        for (const column of columns) {
+          doc.text(column.label, x + 8, y + 7, { width: column.width - 16, align: column.align ?? 'left', lineGap: 1 });
+          x += column.width;
+        }
+        y += 34;
+      }
+      startPage();
+      if (!exams.length) {
+        doc.font('Helvetica').fontSize(10).fillColor('#172c3b')
+          .text('Nenhum exame conferido neste mês.', left + 8, y + 14, { width: width - 16 });
+      }
+      for (const [index, exam] of exams.entries()) {
+        const cells = [day(exam.data_exame), exam.tutor, 'Não cadastrado',
+          money(exam.valor_centavos), financialLabels[exam.financeiro_situacao]];
+        doc.font('Helvetica').fontSize(9);
+        const height = Math.max(30, ...cells.map((value, i) =>
+          doc.heightOfString(value, { width: columns[i].width - 16, lineGap: 2 }) + 16));
+        if (y + height > bottom) startPage();
+        if (index % 2 === 0) doc.rect(left, y, width, height).fill('#f5f8fa');
+        doc.font('Helvetica').fontSize(9).fillColor('#172c3b');
+        let x = left;
+        cells.forEach((value, i) => {
+          doc.text(value, x + 8, y + 8, { width: columns[i].width - 16, align: columns[i].align ?? 'left', lineGap: 2 });
+          x += columns[i].width;
+        });
+        doc.moveTo(left, y + height).lineTo(left + width, y + height).lineWidth(0.4).stroke('#d5e0e7');
+        y += height;
+      }
+      doc.end();
+    } catch (failure) {
+      doc.destroy();
+      reject(failure);
+    }
+  });
+}
+
+function financePage(params) {
+  const { clinic, month, exams, totals } = monthlyFinance(params, true);
+  const unconfirmed = all(`SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal
+    WHERE e.solicitante = ? AND e.financeiro_situacao = 'a_conferir' ORDER BY e.id DESC`, clinic);
   const options = [...accounts].filter(([id]) => clinicIds.has(id)).map(([id, label]) =>
     `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(label)}</option>`).join('');
   const rows = exams.map(exam => `<tr><td>${exam.financeiro_situacao === 'em_aberto'
@@ -257,11 +354,11 @@ function financePage(params) {
     <td>${esc(financialLabels[exam.financeiro_situacao])}${exam.baixado_em ? '<br>Baixa em ' + formatDate(exam.baixado_em) : ''}</td></tr>`).join('');
   return `<p><a href="/">Voltar aos exames</a></p><section><form action="/financeiro">
     <label>Clínica<select name="clinica">${options}</select></label>
-    <label>Mês de realização<input type="month" name="mes" value="${month}" required></label><button>Consultar</button></form></section>
+    <label>Mês de realização<input type="month" name="mes" value="${month}" required></label><button>Consultar</button><button formaction="/financeiro/pdf">Exportar PDF</button></form></section>
     <section><h2>Totais dos exames do mês selecionado</h2><p>Mês de realização: ${month.slice(5)}/${month.slice(0, 4)} · ${esc(accounts.get(clinic))}</p>
-    <p><strong>Total conferido:</strong> ${money(total())}</p>
-    <p><strong>Recebido:</strong> ${money(total('recebido'))}</p>
-    <p><strong>Em aberto:</strong> ${money(total('em_aberto'))}</p>
+    <p><strong>Total conferido:</strong> ${money(totals.total)}</p>
+    <p><strong>Recebido:</strong> ${money(totals.recebido)}</p>
+    <p><strong>Em aberto:</strong> ${money(totals.em_aberto)}</p>
     <p>Os totais seguem a data de realização do exame, mesmo quando a baixa foi registrada em outro mês.</p></section>
     <section><h2>Exames do mês selecionado</h2>${exams.length ? `<form method="post" action="/financeiro/baixar">
     <input type="hidden" name="clinica" value="${clinic}"><input type="hidden" name="mes" value="${month}">
@@ -591,9 +688,15 @@ createServer(async (req, res) => {
       return send(res, 200, page('Exames', `${user === 'admin' ? '<a class="button" href="/novo">Novo exame</a> <a href="/tutores">Tutores</a> <a href="/financeiro">Financeiro</a>' : ''}
         ${exams.map(examCard).join('') || '<section>Nenhum exame disponível.</section>'}`, user));
     }
-    if (path === '/financeiro' || path === '/financeiro/baixar') {
+    if (path === '/financeiro' || path === '/financeiro/baixar' || path === '/financeiro/pdf') {
       if (user !== 'admin') throw error('Página não encontrada.', 404);
       if (path === '/financeiro' && req.method === 'GET') return send(res, 200, page('Financeiro', financePage(url.searchParams), user));
+      if (path === '/financeiro/pdf' && req.method === 'GET') {
+        const report = monthlyFinance(url.searchParams);
+        const bytes = await financePdf(report);
+        res.setHeader('Content-Disposition', 'attachment; filename="fechamento-' + report.clinic + '-' + report.month + '.pdf"');
+        return send(res, 200, bytes, 'application/pdf');
+      }
       if (path === '/financeiro/baixar' && req.method === 'POST') return await settleSelected(req, res);
       throw error('Página não encontrada.', 404);
     }

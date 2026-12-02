@@ -1,6 +1,6 @@
 # Portal de Exames · ambiente de teste
 
-Requer Node.js 25, sem dependências externas. Na pasta `portal-vet-teste`, execute `node server.mjs` e abra http://127.0.0.1:4177. Ctrl+C encerra o servidor. Os cadastros ficam em `data/teste.sqlite`.
+Requer Node.js 25 e npm. Na pasta `portal-vet-teste`, execute `npm ci` para instalar as versões registradas no lockfile. Depois execute `node server.mjs` e abra http://127.0.0.1:4177. Ctrl+C encerra o servidor. Os cadastros ficam em `data/teste.sqlite`.
 
 A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente dados e arquivos fictícios. Para testar o primeiro laudo, use `amostras/laudo-ficticio.pdf` e, se quiser testar ampliação, uma imagem fictícia JPG, PNG ou WebP.
 
@@ -11,7 +11,7 @@ A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente da
 
 Para testar com um iPad ou celular na mesma rede privada, execute `$env:VET_TEST_HOST = '0.0.0.0'; node server.mjs` no PowerShell e abra `http://IP-DO-PC:4177` no outro aparelho. O servidor usa HTTP e credenciais de demonstração. Use apenas em rede privada e com dados fictícios. Depois, encerre o servidor e execute `Remove-Item Env:VET_TEST_HOST` para voltar ao modo local.
 
-Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados e correção individual de recebimentos pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
+Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados e correção individual de recebimentos e exportação do fechamento mensal em PDF pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
 
 
 ## Prontuário e tutores
@@ -41,6 +41,20 @@ Para receber parte do mês, marque somente os exames pagos e use **Dar baixa nos
 A data da baixa é a data em que o recebimento foi registrado no sistema, inclusive na conferência de um exame antigo já recebido. Ela não pretende reconstruir uma data histórica desconhecida de pagamento. Enquanto recebido, o exame fica bloqueado para edição dos dados financeiros. Para corrigir o registro de recebimento, use a ação individual de desfazer baixa descrita abaixo. Prontuário, PDFs, imagens e ordenação dos exames não são modificados pela conferência ou pela baixa.
 
 Execute `node --test` para rodar os testes de Financeiro e de substituição de PDF. Eles usam cópias temporárias do servidor e bancos fictícios, sem alterar o banco do projeto. A validação do Financeiro no iPad permanece **pendente**, incluindo filtro mensal, conferência, seleção dos exames, baixa e recuperação após perda de conexão.
+
+## Exportar fechamento mensal em PDF
+
+Na conta **Veterinária**, abra **Financeiro**, escolha a clínica e o mês de realização e use **Exportar PDF**. O botão envia os filtros selecionados, mesmo antes de usar **Consultar**. O arquivo é baixado como `fechamento-CLINICA-AAAA-MM.pdf`, com identificação da clínica, mês, data de geração, páginas numeradas e cabeçalhos repetidos.
+
+O relatório apresenta data de realização, tutor, veterinário solicitante, valor e situação. Data, valor e situação vêm da conferência financeira; o nome do tutor vem do cadastro do animal, como na tela. **Não existe um campo próprio para o nome do veterinário solicitante de um exame da clínica**: `solicitante` identifica a conta que tem acesso ao exame. Por isso, essa coluna mostra **Não cadastrado**; o nome não é deduzido da clínica, do motivo ou do laudo. O cadastro opcional desse dado fica para outra entrega.
+
+Tela e PDF usam a mesma consulta, ordenação por realização e ID e cálculo dos totais em centavos inteiros. Os totais **Total conferido**, **Recebido** e **Em aberto** seguem o mês de realização, incluindo exames recebidos em outro mês. Exames **A conferir** ficam fora das linhas e dos totais, com uma nota explicativa no PDF. Um mês vazio gera um PDF com mensagem explícita e totais zerados.
+
+A geração consulta o estado atual, sem gravar o relatório no banco nem alterar exames ou recebimentos. Após desfazer uma baixa, recarregue a tela e gere outro PDF; um arquivo já baixado permanece como estava na geração. A exportação é exclusiva da veterinária, inclusive por URL direta: clínicas e autônomos recebem HTTP 404, e uma sessão ausente recebe HTTP 401. A resposta não fica em cache.
+
+O PDFKit está fixado em **0.21.0** para geração. As dependências de desenvolvimento **pdfjs-dist 6.5.438** e **@napi-rs/canvas 1.2.1** servem para analisar e renderizar os PDFs fictícios na verificação; as dependências transitivas também ficam no lockfile. Execute `npm ci` antes de `node --test`. A suíte financeira cria uma cópia temporária do servidor em `.cache/`, pasta ignorada pelo Git sob a raiz do projeto. Essa cópia usa as dependências instaladas no projeto pela resolução normal do Node e mantém o banco fictício separado de `data/teste.sqlite`, o banco local.
+
+Os testes verificam totais após correção de baixa, filtro e ordenação, mês vazio, nomes longos e acentos, várias páginas, campos ausentes, permissões e filtros inválidos. A revisão visual local de um relatório fictício com 72 exames em sete páginas confirmou nomes completos, acentos, cabeçalhos repetidos e ausência de cortes ou sobreposições. **Validação da exportação no iPad: pendente**, incluindo baixar, abrir, salvar e ler um relatório de várias páginas.
 
 ## Desfazer a baixa de um exame
 

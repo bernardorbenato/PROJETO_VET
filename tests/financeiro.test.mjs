@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, copyFile, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { mkdtemp, mkdir, copyFile, readFile, writeFile, rm, realpath } from 'node:fs/promises';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { join, resolve, dirname, basename } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -13,7 +13,11 @@ import { randomUUID } from 'node:crypto';
 const receiptIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 test('Financeiro mensal por HTTP com migração e banco temporário', { timeout: 60000 }, async t => {
-  const sandbox = await mkdtemp(join(tmpdir(), 'portal-vet-financeiro-'));
+  const projectRoot = await realpath(fileURLToPath(new URL('../', import.meta.url)));
+  const temporaryRoot = join(projectRoot, '.cache');
+  await mkdir(temporaryRoot, { recursive: true });
+  assert.equal(await realpath(temporaryRoot), temporaryRoot);
+  const sandbox = await mkdtemp(join(temporaryRoot, 'portal-vet-financeiro-'));
   let child;
   let database;
   let stderr = '';
@@ -25,12 +29,14 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
       await stopped;
     }
     const target = resolve(sandbox);
-    assert.equal(dirname(target), resolve(tmpdir()));
+    assert.equal(dirname(target), temporaryRoot);
     assert.ok(basename(target).startsWith('portal-vet-financeiro-'));
+    assert.equal(await realpath(target), target);
     await rm(target, { recursive: true, force: true });
   });
   await mkdir(join(sandbox, 'data'));
   await copyFile(new URL('../server.mjs', import.meta.url), join(sandbox, 'server.mjs'));
+  // Node resolves the project's dependencies through the copied server's parent directories.
   const pdf = await readFile(new URL('../amostras/laudo-ficticio.pdf', import.meta.url));
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   const databasePath = join(sandbox, 'data', 'teste.sqlite');
@@ -191,6 +197,50 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     });
   }
 
+  const plainText = text => text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  async function pdfReport(path, options) {
+    const response = await call(path, options);
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get('content-type'), 'application/pdf');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('content-disposition'), /^attachment; filename="fechamento-(ekovet|outra-clinica)-\d{4}-\d{2}\.pdf"$/);
+    assert.equal(response.bytes.subarray(0, 5).toString(), '%PDF-');
+    const loading = getDocument({
+      data: new Uint8Array(response.bytes), useSystemFonts: false, isEvalSupported: false,
+      standardFontDataUrl: fileURLToPath(new URL('../node_modules/pdfjs-dist/standard_fonts/', import.meta.url)).replaceAll('\\', '/')
+    });
+    const document = await loading.promise;
+    try {
+      const pages = [];
+      for (let number = 1; number <= document.numPages; number++) {
+        const page = await document.getPage(number);
+        const content = await page.getTextContent();
+        const items = content.items.filter(item => 'str' in item);
+        const viewport = page.getViewport({ scale: 1 });
+        pages.push({ text: plainText(items.map(item => item.str).join(' ')), items, width: viewport.width, height: viewport.height });
+      }
+      return { bytes: response.bytes, pages, text: plainText(pages.map(page => page.text).join(' ')) };
+    } finally {
+      await loading.destroy();
+    }
+  }
+  function assertPdfTotals(report, total, received, open) {
+    for (const [label, value] of [['Total conferido', total], ['Recebido', received], ['Em aberto', open]]) {
+      const formatted = plainText(new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value / 100));
+      assert.ok(report.text.includes(label + ': ' + formatted), 'PDF: ' + label + ' deve ser ' + formatted);
+    }
+  }
+  async function namedPdfExam(tutor, date, value, clinicId = 'ekovet') {
+    const created = await call('/exames', { method: 'POST', body: new URLSearchParams({
+      nome: 'Animal fictício do PDF', tutor, telefone: '00000000000', tipo: 'Ultrassom',
+      motivo: 'Pedido fictício para verificar o fechamento em PDF', solicitante: clinicId
+    }) });
+    assert.equal(created.status, 303, created.text);
+    const id = Number(created.headers.get('location').split('/').at(-1));
+    if (date) assert.equal((await confirm(id, { data_exame: date, valor: value })).status, 303);
+    return id;
+  }
+
   await t.test('migra exames antigos sem inferir data, valor ou dívida e mantém arquivos', async () => {
     const migrated = row(1);
     for (const [key, value] of Object.entries(oldExam)) assert.equal(migrated[key], value);
@@ -296,6 +346,10 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     assert.equal(row(c).baixado_em, null);
     for (const exam of before.filter(exam => ![a, b].includes(exam.id))) assert.deepEqual(row(exam.id), exam);
     assertTotals(await call(december), 45000, 25000, 20000);
+    const decemberPdf = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2030-12');
+    assertPdfTotals(decemberPdf, 45000, 25000, 20000);
+    assert.ok(decemberPdf.text.includes('Mês de realização: 12/2030'));
+    assertPdfTotals(await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2031-01'), 9029, 0, 9029);
     const januaryPage = await call(january);
     assertTotals(januaryPage, 9029, 0, 9029);
     const januaryRows = monthlyRows(januaryPage.text);
@@ -672,6 +726,151 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     assert.deepEqual(correctionRows(), historyBefore);
     assert.equal((await call('/financeiro')).status, 200);
     assert.deepEqual(database.prepare('SELECT * FROM arquivos ORDER BY id').all(), oldFiles);
+  });
+
+  await t.test('PDF e tela têm os mesmos totais após desfazer uma baixa individual', async () => {
+    const ids = [];
+    for (const value of ['100,00', '150,00', '200,00']) {
+      ids.push(await preparedExam('ekovet', '2033-05-10', value, 'Exame fictício do fechamento após correção'));
+    }
+    assert.equal((await settle(ids.slice(0, 2), { month: '2033-05' })).status, 303);
+    assert.equal((await undo(ids[0], row(ids[0]).baixa_id, 'Correção fictícia para conferir o PDF')).status, 303);
+    const before = state();
+    const history = correctionRows();
+    assertTotals(await call('/financeiro?clinica=ekovet&mes=2033-05'), 45000, 15000, 30000);
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2033-05');
+    assertPdfTotals(report, 45000, 15000, 30000);
+    assert.equal((report.text.match(/Não cadastrado/g) ?? []).length, 3);
+    assert.deepEqual(state(), before);
+    assert.deepEqual(correctionRows(), history);
+  });
+
+  await t.test('PDF compartilha filtro mensal, ordem por realização e ID e exclui A conferir', async () => {
+    const later = await preparedExam('ekovet', '2033-04-20', '1,01', 'Fictício posterior');
+    const earlier = await preparedExam('ekovet', '2033-04-05', '2,02', 'Fictício anterior A');
+    const tied = await preparedExam('ekovet', '2033-04-05', '3,03', 'Fictício anterior B');
+    await preparedExam('outra-clinica', '2033-04-05', '999,01', 'Fictício de outra clínica');
+    await preparedExam('ekovet', '2033-06-05', '888,02', 'Fictício de outro mês');
+    await preparedExam('ekovet', '2032-04-05', '777,03', 'Fictício de outro ano');
+    const unconfirmed = await namedPdfExam('Tutor fictício sem conferência');
+    assert.equal(row(unconfirmed).data_exame, null);
+    assert.equal(row(unconfirmed).valor_centavos, null);
+    const screen = await call('/financeiro?clinica=ekovet&mes=2033-04');
+    assertTotals(screen, 606, 0, 606);
+    const screenRows = monthlyRows(screen.text);
+    assert.ok(screenRows.indexOf('/exames/' + earlier) < screenRows.indexOf('/exames/' + tied));
+    assert.ok(screenRows.indexOf('/exames/' + tied) < screenRows.indexOf('/exames/' + later));
+    assert.ok(screen.text.includes('<button formaction="/financeiro/pdf">Exportar PDF</button>'));
+    assert.match(screen.text, /<select name="clinica">[\s\S]*value="ekovet" selected/);
+    assert.ok(screen.text.includes('name="mes" value="2033-04"'));
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2033-04');
+    assertPdfTotals(report, 606, 0, 606);
+    assert.ok(report.text.indexOf('R$ 2,02') < report.text.indexOf('R$ 3,03'));
+    assert.ok(report.text.indexOf('R$ 3,03') < report.text.indexOf('R$ 1,01'));
+    for (const absent of ['R$ 999,01', 'R$ 888,02', 'R$ 777,03', 'Tutor fictício sem conferência']) {
+      assert.ok(!report.text.includes(absent));
+    }
+    assert.ok(report.text.includes('Exames A conferir ficam fora deste relatório e dos totais.'));
+    assertPdfTotals(await pdfReport('/financeiro/pdf?clinica=outra-clinica&mes=2033-04'), 99901, 0, 99901);
+  });
+
+  await t.test('PDF de mês vazio tem uma página, mensagem explícita e totais zerados', async () => {
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2033-01');
+    assert.equal(report.pages.length, 1);
+    assertPdfTotals(report, 0, 0, 0);
+    assert.ok(report.text.includes('Nenhum exame conferido neste mês.'));
+    assert.ok(report.text.includes('Exames A conferir ficam fora deste relatório e dos totais.'));
+    assertTotals(await call('/financeiro?clinica=ekovet&mes=2033-01'), 0, 0, 0);
+  });
+
+  await t.test('PDF preserva acentos e os campos existentes sem inventar veterinário solicitante', async () => {
+    await namedPdfExam('João da Conceição e Márcia Gonçalves', '2033-02-09', '123,45', 'outra-clinica');
+    const report = await pdfReport('/financeiro/pdf?clinica=outra-clinica&mes=2033-02');
+    for (const expected of ['Outra clínica', '09/02/2033', 'João da Conceição e Márcia Gonçalves',
+      'Veterinário solicitante', 'Não cadastrado', 'R$ 123,45', 'Em aberto']) {
+      assert.ok(report.text.includes(expected), expected + ' deve ser preservado no PDF.');
+    }
+    assertPdfTotals(report, 12345, 0, 12345);
+    assert.ok(!report.text.includes('Veterinário autônomo'));
+  });
+
+  await t.test('PDF de várias páginas preserva nomes longos, ordem, cabeçalhos e limites da página', async () => {
+    const expected = [];
+    for (let index = 1; index <= 72; index++) {
+      const tutor = 'João da Conceição de Albuquerque e Márcia Gonçalves Figueiredo - Tutor fictício ' + String(index).padStart(3, '0');
+      assert.ok(tutor.length <= 100);
+      const date = '2033-03-' + String(1 + index * 7 % 28).padStart(2, '0');
+      const cents = 10000 + index * 13;
+      const id = await namedPdfExam(tutor, date, (cents / 100).toFixed(2));
+      expected.push({ id, tutor, date, cents });
+    }
+    expected.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    const total = expected.reduce((sum, exam) => sum + exam.cents, 0);
+    assertTotals(await call('/financeiro?clinica=ekovet&mes=2033-03'), total, 0, total);
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2033-03');
+    assert.ok(report.pages.length >= 3, 'A amostra deve exigir várias páginas.');
+    assertPdfTotals(report, total, 0, total);
+    assert.equal((report.text.match(/Total conferido:/g) ?? []).length, 1);
+    assert.equal((report.text.match(/Não cadastrado/g) ?? []).length, expected.length);
+    let previous = -1;
+    for (const exam of expected) {
+      const position = report.text.indexOf(exam.tutor);
+      assert.ok(position > previous, 'Cada tutor deve aparecer uma vez e na ordem da consulta: ' + exam.tutor);
+      assert.equal(report.text.indexOf(exam.tutor, position + 1), -1);
+      previous = position;
+    }
+    for (const [index, page] of report.pages.entries()) {
+      for (const heading of ['Fechamento mensal', 'Mês de realização: 03/2033', 'Realização', 'Tutor',
+        'Veterinário solicitante', 'Valor', 'Situação', 'Página ' + (index + 1)]) {
+        assert.ok(page.text.includes(heading), 'Cabeçalho/rodapé ausente na página ' + (index + 1) + ': ' + heading);
+      }
+      for (const item of page.items.filter(item => item.str.trim())) {
+        const [x, y] = item.transform.slice(4);
+        assert.ok(x >= 35 && x + item.width <= page.width - 35 + 0.5, 'Texto fora da margem horizontal: ' + item.str);
+        assert.ok(y >= 24 && y <= page.height - 30, 'Texto fora da margem vertical: ' + item.str);
+      }
+    }
+    if (process.env.VET_TEST_PDF_DIR) {
+      const output = resolve(process.env.VET_TEST_PDF_DIR);
+      await mkdir(output, { recursive: true });
+      await writeFile(join(output, 'fechamento-ficticio-varias-paginas.pdf'), report.bytes);
+      t.diagnostic('PDF fictício para revisão visual: ' + output + ' (' + report.pages.length + ' páginas).');
+    }
+  });
+
+  await t.test('exportação por URL direta exige sessão e permissão da veterinária', async () => {
+    const before = state();
+    const path = '/financeiro/pdf?clinica=ekovet&mes=2033-05';
+    for (const account of ['ekovet', 'outra-clinica', 'vet-autonomo']) {
+      const cookie = await login(account);
+      const denied = await call(path, { cookie });
+      assert.equal(denied.status, 404);
+      assert.ok(!denied.headers.get('content-type').includes('application/pdf'));
+      assert.equal(denied.headers.get('content-disposition'), null);
+    }
+    assert.equal((await call(path, { cookie: '' })).status, 401);
+    await pdfReport(path);
+    assert.deepEqual(state(), before);
+  });
+
+  await t.test('exportação recusa filtros inválidos e métodos indevidos sem alterar os registros', async () => {
+    const before = state();
+    const history = correctionRows();
+    for (const path of [
+      '/financeiro/pdf', '/financeiro/pdf?clinica=ekovet',
+      '/financeiro/pdf?clinica=vet-autonomo&mes=2033-05',
+      '/financeiro/pdf?clinica=ekovet&mes=2033-13',
+      '/financeiro/pdf?clinica=ekovet&mes=0000-05',
+      '/financeiro/pdf?clinica=ekovet&clinica=outra-clinica&mes=2033-05',
+      '/financeiro/pdf?clinica=ekovet&mes=2033-05&mes=2033-06'
+    ]) {
+      const rejected = await call(path);
+      assert.equal(rejected.status, 400, path);
+      assert.ok(!rejected.headers.get('content-type').includes('application/pdf'));
+    }
+    assert.equal((await call('/financeiro/pdf?clinica=ekovet&mes=2033-05', { method: 'POST' })).status, 404);
+    assert.deepEqual(state(), before);
+    assert.deepEqual(correctionRows(), history);
   });
 
 });
