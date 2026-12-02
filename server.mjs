@@ -131,19 +131,79 @@ function valueInCents(value) {
   return Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
 }
 
+function expectedFinancialRevision(form, name = 'revisao') {
+  const values = form.getAll(name);
+  const value = String(values[0] ?? '');
+  if (values.length !== 1 || !/^(0|[1-9]\d{0,15})$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw error('Formulário financeiro desatualizado. Reabra a página antes de tentar novamente.', 409);
+  }
+  return Number(value);
+}
+
 function financialSection(exam) {
   if (!clinicIds.has(exam.solicitante)) return '';
   const received = exam.financeiro_situacao === 'recebido';
+  const corrections = all('SELECT * FROM correcoes_baixa WHERE exame = ? ORDER BY id DESC', exam.id);
   return `<section id="financeiro"><h2>Financeiro do exame</h2>
     <p>Situação: <strong>${esc(financialLabels[exam.financeiro_situacao])}</strong></p>
     ${received ? `<p>Realizado em ${day(exam.data_exame)} · ${money(exam.valor_centavos)}</p>
-    <p>Baixa registrada em ${formatDate(exam.baixado_em)}.</p>` : `<form method="post" action="/exames/${exam.id}/conferir-financeiro">
+    <p>Baixa registrada em ${formatDate(exam.baixado_em)}.</p>
+    <form method="post" action="/exames/${exam.id}/desfazer-baixa">
+    <input type="hidden" name="baixa_id" value="${esc(exam.baixa_id)}">
+    <label>Motivo da correção<textarea name="motivo" maxlength="1000" required></textarea></label>
+    <p>O exame voltará a Em aberto, mantendo a data de realização e o valor acordado. A correção ficará no histórico.</p>
+    <button>Desfazer baixa deste exame</button></form>` : `<form method="post" action="/exames/${exam.id}/conferir-financeiro">
+    <input type="hidden" name="revisao" value="${exam.financeiro_revisao}">
     <label>Data de realização<input type="date" name="data_exame" value="${esc(exam.data_exame ?? '')}" required></label>
     <label>Valor acordado (R$)<input name="valor" inputmode="decimal" maxlength="12" placeholder="150,00" value="${exam.valor_centavos == null ? '' : (exam.valor_centavos / 100).toFixed(2).replace('.', ',')}" required></label>
     <label>Situação confirmada<select name="situacao"><option value="em_aberto">Em aberto</option><option value="recebido">Já recebido</option></select></label>
     <p>Confira os dados antes de salvar. Valores e datas desconhecidos não entram nos totais.</p>
     <button>Confirmar dados financeiros</button></form>`}
-    <p><a href="${esc(financeUrl(exam.solicitante, exam.data_exame?.slice(0, 7) ?? currentMonth()))}">Consultar mês da clínica</a></p></section>`;
+    <p><a href="${esc(financeUrl(exam.solicitante, exam.data_exame?.slice(0, 7) ?? currentMonth()))}">Consultar mês da clínica</a></p>
+    <h3>Correções de baixa</h3>${corrections.map(correction => `<article>
+    <p>Correção registrada em ${formatDate(correction.corrigido_em)} por ${esc(accounts.get(correction.responsavel) ?? correction.responsavel)}.</p>
+    <p>Motivo: ${esc(correction.motivo)}</p>
+    <p>Baixa anterior: ${formatDate(correction.baixado_em_anterior)} · ${money(correction.valor_centavos)} · realização em ${day(correction.data_exame)}.</p>
+    <p>Clínica: ${esc(accounts.get(correction.solicitante) ?? correction.solicitante)} · Identificador da baixa: ${esc(correction.baixa_id)}</p>
+    </article>`).join('') || '<p>Nenhuma correção registrada.</p>'}</section>`;
+}
+
+async function undoSettlement(req, res, id, user) {
+  const form = await formData(req);
+  if (form.getAll('baixa_id').length !== 1 || form.getAll('motivo').length !== 1) {
+    throw error('Informe a baixa e o motivo da correção.');
+  }
+  const receipt = String(form.get('baixa_id'));
+  const reason = String(form.get('motivo')).trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(receipt) ||
+      !reason || reason.length > 1000) throw error('Informe uma baixa válida e um motivo de até 1000 caracteres.');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // A replay refers to the original receipt, even if this exam has since been paid again.
+    if (!get('SELECT id FROM correcoes_baixa WHERE exame = ? AND baixa_id = ?', id, receipt)) {
+      const exam = get('SELECT * FROM exames WHERE id = ?', id);
+      if (!exam || !clinicIds.has(exam.solicitante) || exam.financeiro_situacao !== 'recebido' ||
+          exam.baixa_id !== receipt || !exam.baixado_em || !validDay(exam.data_exame ?? '') ||
+          !Number.isSafeInteger(exam.valor_centavos) || exam.valor_centavos < 0 ||
+          !Number.isSafeInteger(exam.financeiro_revisao) || exam.financeiro_revisao >= Number.MAX_SAFE_INTEGER) {
+        throw error('Esta baixa não é o recebimento atual do exame. Nenhuma alteração foi feita.', 409);
+      }
+      run(`INSERT INTO correcoes_baixa
+        (exame, baixa_id, motivo, corrigido_em, responsavel, baixado_em_anterior, data_exame, valor_centavos, solicitante, revisao_anterior)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, receipt, reason, recordedNow(), user, exam.baixado_em, exam.data_exame, exam.valor_centavos, exam.solicitante, exam.financeiro_revisao);
+      if (!run(`UPDATE exames SET financeiro_situacao = 'em_aberto', baixado_em = NULL, baixa_id = NULL,
+        financeiro_revisao = financeiro_revisao + 1
+        WHERE id = ? AND financeiro_situacao = 'recebido' AND baixa_id = ?`, id, receipt).changes) {
+        throw error('A baixa mudou durante a correção. Nenhuma alteração foi feita.', 409);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+  redirect(res, '/exames/' + id + '#financeiro');
 }
 
 async function confirmFinancial(req, res, id) {
@@ -151,6 +211,7 @@ async function confirmFinancial(req, res, id) {
   if (['data_exame', 'valor', 'situacao'].some(name => form.getAll(name).length !== 1)) {
     throw error('Confira a data, o valor e a situação do exame.');
   }
+  const revision = expectedFinancialRevision(form);
   const date = String(form.get('data_exame')).trim();
   const status = String(form.get('situacao'));
   if (!validDay(date) || !['em_aberto', 'recebido'].includes(status)) throw error('Confira a data e a situação do exame.');
@@ -159,13 +220,17 @@ async function confirmFinancial(req, res, id) {
   try {
     const exam = get('SELECT * FROM exames WHERE id = ?', id);
     if (!exam || !clinicIds.has(exam.solicitante)) throw error('Exame de clínica não encontrado.', 404);
+    if (exam.financeiro_revisao !== revision) throw error('Os dados financeiros mudaram. Reabra o prontuário antes de confirmar.', 409);
     if (exam.financeiro_situacao === 'recebido') {
       if (exam.data_exame !== date || exam.valor_centavos !== cents || status !== 'recebido') {
         throw error('Os dados de um exame recebido não podem ser alterados nesta etapa.', 409);
       }
     } else {
-      run('UPDATE exames SET data_exame = ?, valor_centavos = ?, financeiro_situacao = ?, baixado_em = ? WHERE id = ?',
-        date, cents, status, status === 'recebido' ? recordedNow() : null, id);
+      const changed = exam.data_exame !== date || exam.valor_centavos !== cents;
+      const nextRevision = revision + Number(changed);
+      if (!Number.isSafeInteger(nextRevision)) throw error('Não foi possível atualizar os dados financeiros deste exame.', 409);
+      run('UPDATE exames SET data_exame = ?, valor_centavos = ?, financeiro_situacao = ?, baixado_em = ?, baixa_id = ?, financeiro_revisao = ? WHERE id = ?',
+        date, cents, status, status === 'recebido' ? recordedNow() : null, status === 'recebido' ? randomUUID() : null, nextRevision, id);
     }
     db.exec('COMMIT');
   } catch (failure) {
@@ -186,7 +251,7 @@ function financePage(params) {
   const options = [...accounts].filter(([id]) => clinicIds.has(id)).map(([id, label]) =>
     `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(label)}</option>`).join('');
   const rows = exams.map(exam => `<tr><td>${exam.financeiro_situacao === 'em_aberto'
-    ? `<label><input type="checkbox" name="exames" value="${exam.id}">Selecionar exame ${exam.id}</label>` : '—'}</td>
+    ? `<input type="hidden" name="revisao_${exam.id}" value="${exam.financeiro_revisao}"><label><input type="checkbox" name="exames" value="${exam.id}">Selecionar exame ${exam.id}</label>` : '—'}</td>
     <td>${day(exam.data_exame)}</td><td><a href="/exames/${exam.id}">${esc(exam.nome)}</a></td>
     <td>${esc(exam.tutor)}</td><td>${esc(exam.tipo)}</td><td>${money(exam.valor_centavos)}</td>
     <td>${esc(financialLabels[exam.financeiro_situacao])}${exam.baixado_em ? '<br>Baixa em ' + formatDate(exam.baixado_em) : ''}</td></tr>`).join('');
@@ -219,22 +284,24 @@ async function settleSelected(req, res) {
       selected.some(id => !/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)))) {
     throw error('Selecione exames válidos, sem repetições.');
   }
+  const revisions = selected.map(id => expectedFinancialRevision(form, 'revisao_' + id));
   db.exec('BEGIN IMMEDIATE');
   try {
     // Validate the complete selection under the same transaction before any write.
     const exams = selected.map(id => get('SELECT * FROM exames WHERE id = ?', id));
-    if (exams.some(exam => !exam || exam.solicitante !== clinic || !exam.data_exame ||
+    if (exams.some((exam, index) => !exam || exam.financeiro_revisao !== revisions[index] ||
+        exam.solicitante !== clinic || !exam.data_exame ||
         exam.data_exame.slice(0, 7) !== month || !validDay(exam.data_exame) ||
         !Number.isSafeInteger(exam.valor_centavos) || exam.valor_centavos < 0 ||
         !['em_aberto', 'recebido'].includes(exam.financeiro_situacao) ||
         (exam.financeiro_situacao === 'recebido' && !exam.baixado_em))) {
-      throw error('A seleção contém exame de outra clínica, mês ou situação inválida. Nenhuma baixa foi aplicada.', 409);
+      throw error('A seleção contém exame de outra clínica, mês, situação ou revisão desatualizada. Nenhuma baixa foi aplicada.', 409);
     }
     const open = exams.filter(exam => exam.financeiro_situacao === 'em_aberto');
     const timestamp = open.length ? recordedNow() : null;
     for (const exam of open) {
-      if (!run("UPDATE exames SET financeiro_situacao = 'recebido', baixado_em = ? WHERE id = ? AND financeiro_situacao = 'em_aberto'",
-        timestamp, exam.id).changes) throw error('A situação de um exame mudou. Nenhuma baixa foi aplicada.', 409);
+      if (!run("UPDATE exames SET financeiro_situacao = 'recebido', baixado_em = ?, baixa_id = ? WHERE id = ? AND financeiro_situacao = 'em_aberto'",
+        timestamp, randomUUID(), exam.id).changes) throw error('A situação de um exame mudou. Nenhuma baixa foi aplicada.', 409);
     }
     db.exec('COMMIT');
   } catch (failure) {
@@ -444,7 +511,9 @@ const financialColumns = [
   ['data_exame', 'TEXT'],
   ['valor_centavos', "INTEGER CHECK (valor_centavos IS NULL OR (typeof(valor_centavos) = 'integer' AND valor_centavos BETWEEN 0 AND 99999999999))"],
   ['financeiro_situacao', "TEXT NOT NULL DEFAULT 'a_conferir' CHECK (financeiro_situacao IN ('a_conferir', 'em_aberto', 'recebido'))"],
-  ['baixado_em', 'TEXT']
+  ['baixado_em', 'TEXT'],
+  ['baixa_id', 'TEXT'],
+  ['financeiro_revisao', "INTEGER NOT NULL DEFAULT 0 CHECK (typeof(financeiro_revisao) = 'integer' AND financeiro_revisao >= 0)"]
 ];
 const existingExamColumns = new Set(all('PRAGMA table_info(exames)').map(column => column.name));
 if (financialColumns.some(([name]) => !existingExamColumns.has(name))) {
@@ -458,6 +527,26 @@ if (financialColumns.some(([name]) => !existingExamColumns.has(name))) {
     db.exec('ROLLBACK');
     throw failure;
   }
+}
+
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS exames_baixa_id_unico ON exames(baixa_id);
+    CREATE TABLE IF NOT EXISTS correcoes_baixa (
+      id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERENCES exames(id),
+      baixa_id TEXT NOT NULL UNIQUE, motivo TEXT NOT NULL,
+      corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
+      data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL
+    );
+  `);
+  for (const exam of all("SELECT id FROM exames WHERE financeiro_situacao = 'recebido' AND baixa_id IS NULL")) {
+    run('UPDATE exames SET baixa_id = ? WHERE id = ?', randomUUID(), exam.id);
+  }
+  db.exec('COMMIT');
+} catch (failure) {
+  db.exec('ROLLBACK');
+  throw failure;
 }
 
 const host = process.env.VET_TEST_HOST || '127.0.0.1';
@@ -512,10 +601,14 @@ createServer(async (req, res) => {
       return send(res, 200, page('Novo exame', newExam(Number(url.searchParams.get('animal')), Number(url.searchParams.get('tutor'))), user));
     }
     if (path === '/exames' && req.method === 'POST' && user === 'admin') return await createExam(req, res);
-    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro)?$/);
+    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa)?$/);
     if (examPath) {
       const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
       if (!allowed(user, exam)) throw error('Exame não encontrado.', 404);
+      if (examPath[2] === '/desfazer-baixa' && req.method === 'POST') {
+        if (user !== 'admin') throw error('Página não encontrada.', 404);
+        return await undoSettlement(req, res, exam.id, user);
+      }
       if (examPath[2] === '/conferir-financeiro' && req.method === 'POST') {
         if (user !== 'admin') throw error('Página não encontrada.', 404);
         return await confirmFinancial(req, res, exam.id);

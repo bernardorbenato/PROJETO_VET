@@ -11,7 +11,7 @@ A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente da
 
 Para testar com um iPad ou celular na mesma rede privada, execute `$env:VET_TEST_HOST = '0.0.0.0'; node server.mjs` no PowerShell e abra `http://IP-DO-PC:4177` no outro aparelho. O servidor usa HTTP e credenciais de demonstração. Use apenas em rede privada e com dados fictícios. Depois, encerre o servidor e execute `Remove-Item Env:VET_TEST_HOST` para voltar ao modo local.
 
-Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
+Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados e correção individual de recebimentos pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
 
 
 ## Prontuário e tutores
@@ -36,11 +36,21 @@ Entre como **Veterinária** e abra **Financeiro**. Escolha a clínica e o mês d
 
 Todos os exames antigos e os novos pedidos começam **A conferir**, sem valor, data de realização ou baixa presumidos. Essa lista é exibida por clínica, inclui todos os meses, fica fora dos totais e não permite baixa. Abra o prontuário e, em **Financeiro do exame**, informe a data de realização, o valor acordado e a situação confirmada (**Em aberto** ou **Já recebido**). A data de criação do pedido é preservada. Os valores são guardados em centavos inteiros; use vírgula ou ponto decimal, até duas casas e sem separador de milhar. Zero só é considerado quando informado e confirmado.
 
-Para receber parte do mês, marque somente os exames pagos e use **Dar baixa nos selecionados**. Cada exame marcado é quitado integralmente. A validação de todos os IDs, clínica, mês e situação acontece no servidor, dentro da mesma transação. Se qualquer exame for inválido ou uma gravação falhar, nenhuma alteração do lote é mantida. Repetir uma baixa não duplica valores nem altera o estado ou a data dos exames já recebidos; em uma seleção mista, apenas os exames ainda em aberto são atualizados.
+Para receber parte do mês, marque somente os exames pagos e use **Dar baixa nos selecionados**. Cada exame marcado é quitado integralmente. A validação de todos os IDs, clínica, mês, situação e revisão dos dados acontece no servidor, dentro da mesma transação. Os valores e as datas de realização devem continuar correspondendo aos exibidos quando o formulário foi aberto. Alterar valor ou data em outra requisição invalida o formulário antigo, que recebe HTTP 409 sem baixar nenhum exame; após recarregar a tela, a veterinária pode conferir os dados atuais e enviar novamente. Se qualquer exame for inválido ou uma gravação falhar, nenhuma alteração do lote é mantida. Repetir uma baixa não duplica valores nem altera o estado ou a data dos exames já recebidos; em uma seleção mista, apenas os exames ainda em aberto são atualizados.
 
-A data da baixa é a data em que o recebimento foi registrado no sistema, inclusive na conferência de um exame antigo já recebido. Ela não pretende reconstruir uma data histórica desconhecida de pagamento. Depois de recebido, os dados financeiros do exame ficam bloqueados para alteração nesta etapa. Prontuário, PDFs, imagens e ordenação dos exames não são modificados pela conferência ou pela baixa.
+A data da baixa é a data em que o recebimento foi registrado no sistema, inclusive na conferência de um exame antigo já recebido. Ela não pretende reconstruir uma data histórica desconhecida de pagamento. Enquanto recebido, o exame fica bloqueado para edição dos dados financeiros. Para corrigir o registro de recebimento, use a ação individual de desfazer baixa descrita abaixo. Prontuário, PDFs, imagens e ordenação dos exames não são modificados pela conferência ou pela baixa.
 
 Execute `node --test` para rodar os testes de Financeiro e de substituição de PDF. Eles usam cópias temporárias do servidor e bancos fictícios, sem alterar o banco do projeto. A validação do Financeiro no iPad permanece **pendente**, incluindo filtro mensal, conferência, seleção dos exames, baixa e recuperação após perda de conexão.
+
+## Desfazer a baixa de um exame
+
+Na conta **Veterinária**, abra o prontuário de um exame recebido. Em **Financeiro do exame**, confira os dados da baixa anterior, informe um motivo de até 1000 caracteres e use **Desfazer baixa deste exame**. O exame volta a **Em aberto**, mantendo a data de realização, o valor acordado, o prontuário e os arquivos. Os totais do mês de realização passam de recebido para em aberto nesse valor, sem alterar o total conferido.
+
+O histórico **Correções de baixa**, disponível somente para a veterinária, registra o motivo, a data da correção, a conta responsável, o UUID da baixa anterior e seus dados de data, valor, realização e clínica. O histórico e a reabertura são gravados na mesma transação; uma falha preserva o recebimento e não deixa correção incompleta. Repetir a correção não altera o motivo nem a data da primeira execução. Se houver um novo recebimento, a solicitação antiga mantém esse novo recebimento, mesmo que as duas baixas tenham ocorrido no mesmo segundo.
+
+Cada baixa recebe um UUID próprio. Na migração, os recebimentos existentes ganham identificadores sem alterar datas ou valores e sem criar correções retroativas. Os identificadores permanecem estáveis após reiniciar o servidor. Ao alterar o valor ou a data de realização, ou ao reabrir um exame, a revisão financeira avança: formulários antigos de **Dar baixa nos selecionados** ou **Já recebido** são recusados com HTTP 409, sem alterar nenhum exame do lote. Reabra a página para conferir o estado atual antes de enviar uma nova operação. Repetir uma baixa ainda vigente continua preservando seu estado, identificador e data.
+
+Os testes com `node --test` incluem migração, permissões, totais, rollback, repetição da correção, recebimentos diferentes no mesmo segundo, reenvio de formulários antigos nos dois sentidos e lotes abertos pela tela antes de alterações de valor ou data em outra requisição. Também verificam a aplicação após recarregar e a preservação dos recebimentos ao repetir o formulário já aplicado. **Teste de desfazer baixa no iPad: pendente**, incluindo motivo, confirmação e recuperação após perda de conexão.
 
 ## Desenvolvimento com o Codex no VS Code
 
