@@ -20,6 +20,16 @@ Em **Tutores**, cadastre ou busque pelo nome ou telefone. Abra a ficha para ver 
 
 Se a porta 4177 estiver em uso por outra instância, feche-a ou defina VET_TEST_PORT para 4179 antes de iniciar.
 
+## Veterinário solicitante do exame
+
+No novo pedido, **Conta solicitante** define a clínica, a conta do veterinário autônomo ou o atendimento direto ao tutor. **Nome do veterinário solicitante (opcional)** é um dado separado, que não concede acesso nem muda a conta responsável pelo exame.
+
+Somente a conta **Veterinária** pode preencher, corrigir ou limpar esse nome. Para completar um exame antigo, abra o prontuário, informe o nome e use **Salvar veterinário solicitante**. Deixe o campo vazio para limpar. A edição também funciona após publicar o laudo e registrar o recebimento; altera somente o nome, preservando prontuário, histórico, PDFs, imagens, acesso e todos os dados financeiros, inclusive UUID e data da baixa.
+
+O servidor remove espaços das pontas, normaliza os acentos e aceita até **100 caracteres**, sem truncar nomes maiores. Valores duplicados, arquivos no lugar do texto e quebras de linha são recusados. Na migração, exames existentes começam sem nome cadastrado, sem deduzir o profissional pela conta, pelo motivo ou pelo laudo. Um pedido direto ao tutor pode continuar sem veterinário solicitante.
+
+O prontuário e a página do laudo mostram o nome para as contas que já podem consultar o exame; os controles de edição ficam exclusivos da veterinária responsável. A exportação financeira usa esse mesmo campo e mostra **Não cadastrado** quando ele está vazio. Após uma edição, gere outro relatório para obter o nome atualizado; PDFs baixados anteriormente mantêm seu conteúdo.
+
 ## Correção de PDF publicado
 
 Na conta **Veterinária**, abra o prontuário, use **Abrir laudo**, selecione o **PDF corrigido** na seção **Substituir PDF** e confirme. A clínica autorizada abre o PDF corrigido pelo mesmo prontuário e pelo mesmo endereço do arquivo, ao reabri-lo. O exame mantém seus dados, posição na lista e histórico. As imagens anexadas continuam com o mesmo conteúdo e os mesmos links; somente o PDF é trocado. A versão anterior do PDF não fica disponível.
@@ -46,7 +56,7 @@ Execute `node --test` para rodar os testes de Financeiro e de substituição de 
 
 Na conta **Veterinária**, abra **Financeiro**, escolha a clínica e o mês de realização e use **Exportar PDF**. O botão envia os filtros selecionados, mesmo antes de usar **Consultar**. O arquivo é baixado como `fechamento-CLINICA-AAAA-MM.pdf`, com identificação da clínica, mês, data de geração, páginas numeradas e cabeçalhos repetidos.
 
-O relatório apresenta data de realização, tutor, veterinário solicitante, valor e situação. Data, valor e situação vêm da conferência financeira; o nome do tutor vem do cadastro do animal, como na tela. **Não existe um campo próprio para o nome do veterinário solicitante de um exame da clínica**: `solicitante` identifica a conta que tem acesso ao exame. Por isso, essa coluna mostra **Não cadastrado**; o nome não é deduzido da clínica, do motivo ou do laudo. O cadastro opcional desse dado fica para outra entrega.
+O relatório apresenta data de realização, tutor, veterinário solicitante, valor e situação. Data, valor e situação vêm da conferência financeira; o nome do tutor vem do cadastro do animal, como na tela. O nome do veterinário vem do campo opcional do exame; se estiver vazio, a coluna mostra **Não cadastrado**. A **Conta solicitante** continua definindo o acesso ao exame e não substitui o nome do profissional.
 
 Tela e PDF usam a mesma consulta, ordenação por realização e ID e cálculo dos totais em centavos inteiros. Os totais **Total conferido**, **Recebido** e **Em aberto** seguem o mês de realização, incluindo exames recebidos em outro mês. Exames **A conferir** ficam fora das linhas e dos totais, com uma nota explicativa no PDF. Um mês vazio gera um PDF com mensagem explícita e totais zerados.
 
@@ -54,7 +64,7 @@ A geração consulta o estado atual, sem gravar o relatório no banco nem altera
 
 O PDFKit está fixado em **0.21.0** para geração. As dependências de desenvolvimento **pdfjs-dist 6.5.438** e **@napi-rs/canvas 1.2.1** servem para analisar e renderizar os PDFs fictícios na verificação; as dependências transitivas também ficam no lockfile. Execute `npm ci` antes de `node --test`. A suíte financeira cria uma cópia temporária do servidor em `.cache/`, pasta ignorada pelo Git sob a raiz do projeto. Essa cópia usa as dependências instaladas no projeto pela resolução normal do Node e mantém o banco fictício separado de `data/teste.sqlite`, o banco local.
 
-Os testes verificam totais após correção de baixa, filtro e ordenação, mês vazio, nomes longos e acentos, várias páginas, campos ausentes, permissões e filtros inválidos. A revisão visual local de um relatório fictício com 72 exames em sete páginas confirmou nomes completos, acentos, cabeçalhos repetidos e ausência de cortes ou sobreposições. **Validação da exportação no iPad: pendente**, incluindo baixar, abrir, salvar e ler um relatório de várias páginas.
+Os testes verificam totais após correção de baixa, filtro e ordenação, mês vazio, nomes longos e acentos, várias páginas, campos ausentes, permissões e filtros inválidos. Também cobrem cadastro e edição do veterinário solicitante, limite de 100 caracteres no servidor, limpeza do nome, atendimento direto ao tutor sem nome, migração, reinício e falha recuperável. A edição após publicação e recebimento preserva arquivos por HTTP, histórico, acesso, valores, totais, revisão financeira e identidade da baixa. A revisão visual local do PDF fictício com 72 exames em oito páginas confirmou nomes completos de tutores e veterinários, acentos, cabeçalhos repetidos e ausência de cortes ou sobreposições. **Validação da exportação no iPad: pendente**, incluindo baixar, abrir, salvar e ler um relatório de várias páginas.
 
 ## Desfazer a baixa de um exame
 
@@ -65,6 +75,10 @@ O histórico **Correções de baixa**, disponível somente para a veterinária, 
 Cada baixa recebe um UUID próprio. Na migração, os recebimentos existentes ganham identificadores sem alterar datas ou valores e sem criar correções retroativas. Os identificadores permanecem estáveis após reiniciar o servidor. Ao alterar o valor ou a data de realização, ou ao reabrir um exame, a revisão financeira avança: formulários antigos de **Dar baixa nos selecionados** ou **Já recebido** são recusados com HTTP 409, sem alterar nenhum exame do lote. Reabra a página para conferir o estado atual antes de enviar uma nova operação. Repetir uma baixa ainda vigente continua preservando seu estado, identificador e data.
 
 Os testes com `node --test` incluem migração, permissões, totais, rollback, repetição da correção, recebimentos diferentes no mesmo segundo, reenvio de formulários antigos nos dois sentidos e lotes abertos pela tela antes de alterações de valor ou data em outra requisição. Também verificam a aplicação após recarregar e a preservação dos recebimentos ao repetir o formulário já aplicado. **Teste de desfazer baixa no iPad: pendente**, incluindo motivo, confirmação e recuperação após perda de conexão.
+
+## Validação pela interface
+
+No celular de desenvolvimento, o responsável pelo teste confirmou preencher, salvar, reabrir e limpar o nome de um exame existente, além de abrir a exportação financeira por clínica e mês. O cadastro de um novo pedido e o atendimento direto ao tutor nesse aparelho ainda precisam de validação manual; os dois caminhos passaram nos testes HTTP. No computador, a página de acesso foi aberta, mas a ferramenta interrompeu a automação por não conseguir confirmar a URL atual no Windows; o fluxo completo pela interface continua pendente. A inspeção visual do PDF foi concluída separadamente. O iPad e o celular da clínica continuam pendências do piloto.
 
 ## Desenvolvimento com o Codex no VS Code
 

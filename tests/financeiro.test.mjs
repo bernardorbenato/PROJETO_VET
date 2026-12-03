@@ -161,10 +161,10 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
       body: new URLSearchParams({ data_exame: '2030-12-10', valor: '100,00', situacao: 'em_aberto', revisao: String(row(id)?.financeiro_revisao ?? 0), ...fields })
     });
   }
-  async function createExam(clinicId, name) {
+  async function createExam(clinicId, name, fields = {}) {
     const response = await call('/exames', {
       method: 'POST', body: new URLSearchParams({
-        animal: '1', tipo: 'Ultrassom', motivo: name, solicitante: clinicId
+        animal: '1', tipo: 'Ultrassom', motivo: name, solicitante: clinicId, ...fields
       })
     });
     assert.equal(response.status, 303, response.text);
@@ -194,6 +194,12 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
   async function undo(id, receipt, reason = 'Correção fictícia', cookie = admin, extra = {}) {
     return call('/exames/' + id + '/desfazer-baixa', {
       cookie, method: 'POST', body: new URLSearchParams({ baixa_id: receipt, motivo: reason, ...extra })
+    });
+  }
+
+  async function veterinarian(id, name, cookie = admin, fields = {}) {
+    return call('/exames/' + id + '/veterinario-solicitante', {
+      cookie, method: 'POST', body: new URLSearchParams({ veterinario_solicitante: name, ...fields })
     });
   }
 
@@ -230,10 +236,10 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
       assert.ok(report.text.includes(label + ': ' + formatted), 'PDF: ' + label + ' deve ser ' + formatted);
     }
   }
-  async function namedPdfExam(tutor, date, value, clinicId = 'ekovet') {
+  async function namedPdfExam(tutor, date, value, clinicId = 'ekovet', veterinarianName = '') {
     const created = await call('/exames', { method: 'POST', body: new URLSearchParams({
       nome: 'Animal fictício do PDF', tutor, telefone: '00000000000', tipo: 'Ultrassom',
-      motivo: 'Pedido fictício para verificar o fechamento em PDF', solicitante: clinicId
+      motivo: 'Pedido fictício para verificar o fechamento em PDF', solicitante: clinicId, veterinario_solicitante: veterinarianName
     }) });
     assert.equal(created.status, 303, created.text);
     const id = Number(created.headers.get('location').split('/').at(-1));
@@ -244,6 +250,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
   await t.test('migra exames antigos sem inferir data, valor ou dívida e mantém arquivos', async () => {
     const migrated = row(1);
     for (const [key, value] of Object.entries(oldExam)) assert.equal(migrated[key], value);
+    assert.equal(migrated.veterinario_solicitante, null);
     assert.equal(migrated.data_exame, null);
     assert.equal(migrated.valor_centavos, null);
     assert.equal(migrated.financeiro_situacao, 'a_conferir');
@@ -255,6 +262,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     for (const oldReceipt of oldReceipts) {
       const migratedReceipt = row(oldReceipt.id);
       for (const [key, value] of Object.entries(oldReceipt)) assert.equal(migratedReceipt[key], value);
+      assert.equal(migratedReceipt.veterinario_solicitante, null);
       assert.match(migratedReceipt.baixa_id, receiptIdPattern);
       receiptIds.push(migratedReceipt.baixa_id);
     }
@@ -801,8 +809,10 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
       assert.ok(tutor.length <= 100);
       const date = '2033-03-' + String(1 + index * 7 % 28).padStart(2, '0');
       const cents = 10000 + index * 13;
-      const id = await namedPdfExam(tutor, date, (cents / 100).toFixed(2));
-      expected.push({ id, tutor, date, cents });
+      const veterinarianName = index % 3 === 0 ? '' : 'Dra. Lívia Gonçalves da Conceição de Albuquerque Figueiredo - Veterinária fictícia ' + String(index).padStart(3, '0');
+      assert.ok(veterinarianName.length <= 100);
+      const id = await namedPdfExam(tutor, date, (cents / 100).toFixed(2), 'ekovet', veterinarianName);
+      expected.push({ id, tutor, date, cents, veterinarianName });
     }
     expected.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
     const total = expected.reduce((sum, exam) => sum + exam.cents, 0);
@@ -811,13 +821,14 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     assert.ok(report.pages.length >= 3, 'A amostra deve exigir várias páginas.');
     assertPdfTotals(report, total, 0, total);
     assert.equal((report.text.match(/Total conferido:/g) ?? []).length, 1);
-    assert.equal((report.text.match(/Não cadastrado/g) ?? []).length, expected.length);
+    assert.equal((report.text.match(/Não cadastrado/g) ?? []).length, expected.filter(exam => !exam.veterinarianName).length);
     let previous = -1;
     for (const exam of expected) {
       const position = report.text.indexOf(exam.tutor);
       assert.ok(position > previous, 'Cada tutor deve aparecer uma vez e na ordem da consulta: ' + exam.tutor);
       assert.equal(report.text.indexOf(exam.tutor, position + 1), -1);
       previous = position;
+      if (exam.veterinarianName) assert.ok(report.text.includes(exam.veterinarianName), 'Nome completo com acentos no PDF: ' + exam.veterinarianName);
     }
     for (const [index, page] of report.pages.entries()) {
       for (const heading of ['Fechamento mensal', 'Mês de realização: 03/2033', 'Realização', 'Tutor',
@@ -871,6 +882,218 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     assert.equal((await call('/financeiro/pdf?clinica=ekovet&mes=2033-05', { method: 'POST' })).status, 404);
     assert.deepEqual(state(), before);
     assert.deepEqual(correctionRows(), history);
+  });
+
+  await t.test('cadastra nome opcional com acentos, rótulos distintos e exibição no prontuário e PDF', async () => {
+    const page = await call('/novo');
+    assert.ok(page.text.includes('Conta solicitante'));
+    assert.ok(page.text.includes('Nome do veterinário solicitante (opcional)'));
+    assert.match(page.text, /name="veterinario_solicitante" maxlength="100"/);
+    const name = 'Dra. Lívia Gonçalves da Conceição';
+    const id = await createExam('ekovet', 'Pedido fictício com veterinária solicitante', {
+      veterinario_solicitante: '  ' + name.normalize('NFD') + '  '
+    });
+    assert.equal(row(id).veterinario_solicitante, name);
+    assert.equal(row(id).solicitante, 'ekovet');
+    assert.equal(row(id).financeiro_situacao, 'a_conferir');
+    assert.equal(row(id).valor_centavos, null);
+    const chart = await call('/exames/' + id);
+    assert.ok(chart.text.includes('Conta solicitante · Ekovet'));
+    assert.ok(chart.text.includes('Veterinário solicitante · <strong>' + name + '</strong>'));
+    assert.equal((await confirm(id, { data_exame: '2034-04-12', valor: '20,00' })).status, 303);
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2034-04');
+    assert.ok(report.text.includes(name));
+    assertPdfTotals(report, 2000, 0, 2000);
+  });
+
+  await t.test('completa exame legado recebido sem mudar qualquer outro dado nem criar correção de baixa', async () => {
+    assert.equal(row(2).veterinario_solicitante, null);
+    const before = row(2);
+    const files = database.prepare('SELECT * FROM arquivos ORDER BY id').all();
+    const history = correctionRows();
+    const originalReport = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2030-09');
+    assertPdfTotals(originalReport, 20000, 20000, 0);
+    assert.equal((originalReport.text.match(/Não cadastrado/g) ?? []).length, 2);
+    const name = 'Dr. André de Sá - fictício';
+    assert.equal((await veterinarian(2, name)).status, 303);
+    const updatedReport = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2030-09');
+    assertPdfTotals(updatedReport, 20000, 20000, 0);
+    assert.ok(updatedReport.text.includes(name));
+    assert.deepEqual({ ...row(2) }, { ...before, veterinario_solicitante: name });
+    assert.deepEqual(correctionRows(), history);
+    assert.deepEqual(database.prepare('SELECT * FROM arquivos ORDER BY id').all(), files);
+  });
+
+  await t.test('editar depois de publicar e receber preserva acesso, bytes, histórico, totais e identidade da baixa', async () => {
+    const id = await createExam('ekovet', 'Exame fictício publicado e recebido', {
+      veterinario_solicitante: 'Dra. Ágata Fictícia'
+    });
+    assert.equal((await confirm(id, { data_exame: '2034-05-11', valor: '25,00', situacao: 'recebido' })).status, 303);
+    const upload = new FormData();
+    upload.append('pdf', new Blob([pdf], { type: 'application/pdf' }), 'laudo-ficticio.pdf');
+    upload.append('imagens', new Blob([image], { type: 'image/png' }), 'imagem-ficticia.png');
+    assert.equal((await call('/exames/' + id + '/publicar', { method: 'POST', body: upload })).status, 303);
+    const owner = await login('ekovet');
+    const outsider = await login('outra-clinica');
+    const before = row(id);
+    const examsBefore = state();
+    const filesBefore = database.prepare('SELECT * FROM arquivos ORDER BY id').all();
+    const auditBefore = correctionRows();
+    const chartBefore = await call('/exames/' + id, { cookie: owner });
+    const historyBefore = chartBefore.text.split('<h2>Exames anteriores</h2>')[1];
+    assert.ok(historyBefore.includes('/exames/1'));
+    const assets = filesBefore.filter(file => file.exame === id);
+    assert.equal(assets.length, 2);
+    assert.match(before.baixa_id, receiptIdPattern);
+    assertTotals(await call('/financeiro?clinica=ekovet&mes=2034-05'), 2500, 2500, 0);
+    const name = 'Dra. Lívia Gonçalves da Conceição';
+    const changed = await veterinarian(id, name, admin, {
+      solicitante: 'outra-clinica', valor: '0,01', data_exame: '1999-01-01', baixa_id: randomUUID(), financeiro_revisao: '999'
+    });
+    assert.equal(changed.status, 303, changed.text);
+    assert.deepEqual({ ...row(id) }, { ...before, veterinario_solicitante: name });
+    for (const exam of examsBefore.filter(exam => exam.id !== id)) assert.deepEqual(row(exam.id), exam);
+    assert.deepEqual(database.prepare('SELECT * FROM arquivos ORDER BY id').all(), filesBefore);
+    assert.deepEqual(correctionRows(), auditBefore);
+    const chartAfter = await call('/exames/' + id, { cookie: owner });
+    assert.equal(chartAfter.status, 200);
+    assert.ok(chartAfter.text.includes(name));
+    assert.equal(chartAfter.text.split('<h2>Exames anteriores</h2>')[1], historyBefore);
+    assert.equal((await call('/exames/' + id + '/laudo', { cookie: owner })).status, 200);
+    for (const asset of assets) {
+      const received = await call('/arquivos/' + asset.id, { cookie: owner });
+      assert.equal(received.status, 200);
+      assert.deepEqual(received.bytes, Buffer.from(asset.bytes));
+    }
+    for (const path of ['/exames/' + id, '/exames/' + id + '/laudo', ...assets.map(asset => '/arquivos/' + asset.id)]) {
+      assert.equal((await call(path, { cookie: outsider })).status, 404);
+    }
+    assertTotals(await call('/financeiro?clinica=ekovet&mes=2034-05'), 2500, 2500, 0);
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2034-05');
+    assertPdfTotals(report, 2500, 2500, 0);
+    assert.ok(report.text.includes(name));
+    assert.ok(!report.text.includes('Dra. Ágata Fictícia'));
+  });
+
+  await t.test('servidor aceita 100 caracteres sem truncar e recusa excesso, duplicação e dados inválidos', async () => {
+    const id = await createExam('ekovet', 'Validação fictícia do nome');
+    const boundary = 'Dra. ' + 'Á'.repeat(95);
+    assert.equal(boundary.length, 100);
+    assert.equal((await veterinarian(id, boundary)).status, 303);
+    assert.equal(row(id).veterinario_solicitante, boundary);
+    const before = state();
+    const animals = database.prepare('SELECT * FROM animais ORDER BY id').all();
+    const tutors = database.prepare('SELECT * FROM tutores ORDER BY id').all();
+    for (const name of [boundary + 'x', 'Dra.\nLívia', 'Dra.\u0000Lívia']) {
+      assert.equal((await veterinarian(id, name)).status, 400);
+    }
+    const duplicate = new URLSearchParams();
+    duplicate.append('veterinario_solicitante', 'Dra. Primeira Fictícia');
+    duplicate.append('veterinario_solicitante', 'Dra. Segunda Fictícia');
+    assert.equal((await call('/exames/' + id + '/veterinario-solicitante', { method: 'POST', body: duplicate })).status, 400);
+    assert.equal((await call('/exames/' + id + '/veterinario-solicitante', { method: 'POST', body: new URLSearchParams() })).status, 400);
+    const file = new FormData();
+    file.append('veterinario_solicitante', new Blob(['nome fictício']), 'nome.txt');
+    assert.equal((await call('/exames/' + id + '/veterinario-solicitante', { method: 'POST', body: file })).status, 400);
+    const invalidCreation = await call('/exames', { method: 'POST', body: new URLSearchParams({
+      nome: 'Animal fictício que não deve ser criado', tutor: 'Tutor fictício que não deve ser criado',
+      telefone: '00000000000', tipo: 'Ultrassom', motivo: 'Pedido fictício inválido',
+      solicitante: 'ekovet', veterinario_solicitante: boundary + 'x'
+    }) });
+    assert.equal(invalidCreation.status, 400);
+    assert.equal((await veterinarian(999999, 'Dra. Fictícia')).status, 404);
+    assert.deepEqual(state(), before);
+    assert.deepEqual(database.prepare('SELECT * FROM animais ORDER BY id').all(), animals);
+    assert.deepEqual(database.prepare('SELECT * FROM tutores ORDER BY id').all(), tutors);
+  });
+
+  await t.test('limpar nome restaura Não cadastrado e atendimento direto ao tutor aceita ausência', async () => {
+    const id = await namedPdfExam('Tutor fictício do exame sem nome', '2034-06-10', '45,67', 'ekovet', 'Dra. Nome Fictício');
+    assert.equal((await veterinarian(id, '   ')).status, 303);
+    assert.equal(row(id).veterinario_solicitante, null);
+    assert.ok((await call('/exames/' + id)).text.includes('Veterinário solicitante · <strong>Não cadastrado</strong>'));
+    const direct = await call('/exames', { method: 'POST', body: new URLSearchParams({
+      nome: 'Animal fictício domiciliar', tutor: 'Tutor Direto Fictício', telefone: '00000000000',
+      tipo: 'Ultrassom', motivo: 'Atendimento fictício direto ao tutor', solicitante: ''
+    }) });
+    assert.equal(direct.status, 303);
+    const directId = Number(direct.headers.get('location').split('/').at(-1));
+    assert.equal(row(directId).solicitante, '');
+    assert.equal(row(directId).veterinario_solicitante, null);
+    assert.equal(row(directId).data_exame, null);
+    assert.equal(row(directId).valor_centavos, null);
+    const chart = await call('/exames/' + directId);
+    assert.ok(chart.text.includes('Conta solicitante · Tutor direto'));
+    assert.ok(chart.text.includes('Veterinário solicitante · <strong>Não cadastrado</strong>'));
+    const report = await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2034-06');
+    assertPdfTotals(report, 4567, 0, 4567);
+    assert.ok(report.text.includes('Não cadastrado'));
+    assert.ok(!report.text.includes('Dra. Nome Fictício'));
+    assert.ok(!report.text.includes('Tutor Direto Fictício'));
+  });
+
+  await t.test('nome é texto escapado no HTML e preservado no PDF', async () => {
+    const name = 'Dra. <Lívia> & "Conceição"';
+    const id = await namedPdfExam('Tutor Fictício de João', '2034-07-10', '10,00', 'ekovet', name);
+    for (const path of ['/exames/' + id, '/exames/' + id + '/laudo']) {
+      const page = await call(path);
+      assert.ok(page.text.includes('Dra. &lt;Lívia&gt; &amp; &quot;Conceição&quot;'));
+      assert.ok(!page.text.includes(name));
+    }
+    assert.ok((await pdfReport('/financeiro/pdf?clinica=ekovet&mes=2034-07')).text.includes(name));
+  });
+
+  await t.test('somente a veterinária edita ou limpa o nome, inclusive por URL direta', async () => {
+    assert.equal((await veterinarian(1, 'Dra. Autorizada Fictícia')).status, 303);
+    const before = state();
+    const files = database.prepare('SELECT * FROM arquivos ORDER BY id').all();
+    for (const account of ['ekovet', 'outra-clinica', 'vet-autonomo']) {
+      const cookie = await login(account);
+      for (const name of ['Dr. Não Autorizado Fictício', '']) assert.equal((await veterinarian(1, name, cookie)).status, 404);
+      assert.equal((await call('/exames', { cookie, method: 'POST', body: new URLSearchParams({
+        animal: '1', tipo: 'Ultrassom', motivo: 'Pedido fictício não autorizado', solicitante: account,
+        veterinario_solicitante: 'Dr. Sem Permissão Fictício'
+      }) })).status, 404);
+      assert.equal((await call('/financeiro/pdf?clinica=ekovet&mes=2034-05', { cookie })).status, 404);
+    }
+    assert.equal((await veterinarian(1, 'Dr. Sem Sessão Fictício', '')).status, 401);
+    const owner = await login('ekovet');
+    const chart = await call('/exames/1', { cookie: owner });
+    assert.equal(chart.status, 200);
+    assert.ok(chart.text.includes('Dra. Autorizada Fictícia'));
+    assert.ok(!chart.text.includes('action="/exames/1/veterinario-solicitante"'));
+    assert.deepEqual(state(), before);
+    assert.deepEqual(database.prepare('SELECT * FROM arquivos ORDER BY id').all(), files);
+  });
+
+  await t.test('falha após atualizar o nome reverte a gravação e permite tentar novamente', async () => {
+    const id = await createExam('ekovet', 'Exame fictício para falha recuperável', { veterinario_solicitante: 'Dra. Original Fictícia' });
+    const before = state();
+    database.exec('CREATE TRIGGER falha_nome_ficticia AFTER UPDATE OF veterinario_solicitante ON exames WHEN OLD.id = ' +
+      id + " BEGIN SELECT RAISE(FAIL, 'falha ficticia no nome'); END;");
+    try {
+      assert.equal((await veterinarian(id, 'Dra. Corrigida Fictícia')).status, 500);
+      assert.deepEqual(state(), before);
+    } finally {
+      database.exec('DROP TRIGGER falha_nome_ficticia');
+    }
+    assert.equal((await veterinarian(id, 'Dra. Corrigida Fictícia')).status, 303);
+    assert.equal(row(id).veterinario_solicitante, 'Dra. Corrigida Fictícia');
+  });
+
+  await t.test('reiniciar preserva nomes preenchidos e não modifica baixas, arquivos ou correções', async () => {
+    const before = state();
+    const audit = correctionRows();
+    const files = database.prepare('SELECT * FROM arquivos ORDER BY id').all();
+    const closed = once(child, 'close');
+    child.kill();
+    await closed;
+    await startServer();
+    admin = await login('admin');
+    assert.deepEqual(state(), before);
+    assert.deepEqual(correctionRows(), audit);
+    assert.deepEqual(database.prepare('SELECT * FROM arquivos ORDER BY id').all(), files);
+    assert.equal(row(2).veterinario_solicitante, 'Dr. André de Sá - fictício');
   });
 
 });

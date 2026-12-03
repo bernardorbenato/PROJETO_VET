@@ -37,6 +37,33 @@ const input = (form, name, max) => String(form.get(name) ?? '').trim().slice(0, 
 const allowed = (user, exam) => exam && (user === 'admin' || exam.publicado && exam.solicitante === user);
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 
+function requestingVet(form, required = false) {
+  const values = form.getAll('veterinario_solicitante');
+  if (values.length > 1 || (required && values.length !== 1) || values.some(value => typeof value !== 'string')) {
+    throw error('Envie apenas um nome de veterinário solicitante.');
+  }
+  const name = (values[0] ?? '').trim().normalize('NFC');
+  if (name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
+    throw error('Informe um nome de até 100 caracteres, em uma única linha.');
+  }
+  return name || null;
+}
+
+async function saveRequestingVet(req, res, id) {
+  const name = requestingVet(await formData(req), true);
+  db.exec('BEGIN');
+  try {
+    if (!run('UPDATE exames SET veterinario_solicitante = ? WHERE id = ?', name, id).changes) {
+      throw error('Exame não encontrado.', 404);
+    }
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+  redirect(res, '/exames/' + id + '#veterinario-solicitante');
+}
+
 function page(title, body, user) {
   return `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -317,7 +344,7 @@ async function financePdf({ clinic, month, exams, totals }) {
           .text('Nenhum exame conferido neste mês.', left + 8, y + 14, { width: width - 16 });
       }
       for (const [index, exam] of exams.entries()) {
-        const cells = [day(exam.data_exame), exam.tutor, 'Não cadastrado',
+        const cells = [day(exam.data_exame), exam.tutor, exam.veterinario_solicitante || 'Não cadastrado',
           money(exam.valor_centavos), financialLabels[exam.financeiro_situacao]];
         doc.font('Helvetica').fontSize(9);
         const height = Math.max(30, ...cells.map((value, i) =>
@@ -429,7 +456,8 @@ function newExam(animalId, tutorId) {
     <label>Nome do tutor<input name="tutor" maxlength="100" value="${esc(tutor?.nome ?? '')}" ${tutor ? 'readonly' : ''}></label>
     <label>Telefone fictício<input name="telefone" inputmode="tel" maxlength="30" value="${esc(tutor?.telefone ?? '')}" ${tutor ? 'readonly' : ''}></label></fieldset>
     <label>Tipo de exame<select name="tipo"><option>Ultrassom</option><option>Raio-X</option></select></label>
-    <label>Solicitante<select name="solicitante"><option value="">Tutor direto</option>${requesters}</select></label>
+    <label>Conta solicitante<select name="solicitante"><option value="">Tutor direto</option>${requesters}</select></label>
+    <label>Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100"></label>
     <label>Motivo do pedido<textarea name="motivo" maxlength="1000" required></textarea></label>
     <button>Salvar pedido</button>
     </form></section>
@@ -450,6 +478,7 @@ async function createExam(req, res) {
   const type = input(form, 'tipo', 30);
   const reason = input(form, 'motivo', 1000);
   const requester = input(form, 'solicitante', 30);
+  const veterinarian = requestingVet(form);
   const selected = input(form, 'animal', 20);
   const name = input(form, 'nome', 100);
   const owner = input(form, 'tutor', 100);
@@ -468,7 +497,7 @@ async function createExam(req, res) {
       const tutor = get('SELECT id FROM tutores WHERE nome = ? AND telefone = ?', owner, phone);
       animal = run('INSERT INTO animais (nome, tutor, telefone, tutor_id) VALUES (?, ?, ?, ?)', name, owner, phone, tutor.id).lastInsertRowid;
     }
-    exam = run('INSERT INTO exames (animal, tipo, motivo, solicitante) VALUES (?, ?, ?, ?)', animal, type, reason, requester);
+    exam = run('INSERT INTO exames (animal, tipo, motivo, solicitante, veterinario_solicitante) VALUES (?, ?, ?, ?, ?)', animal, type, reason, requester, veterinarian);
     db.exec('COMMIT');
   } catch (failure) {
     db.exec('ROLLBACK');
@@ -485,6 +514,12 @@ function chart(exam, user) {
   const previous = animalHistory(exam.animal).filter(item => item.id < exam.id && allowed(user, item));
   return `<section><h2>${esc(exam.tipo)}</h2>
     <p>Tutor · ${esc(exam.tutor)}</p>
+    <p>Conta solicitante · ${esc(accounts.get(exam.solicitante) ?? 'Tutor direto')}</p>
+    <p>Veterinário solicitante · <strong>${esc(exam.veterinario_solicitante || 'Não cadastrado')}</strong></p>
+    ${user === 'admin' ? `<form id="veterinario-solicitante" method="post" action="/exames/${exam.id}/veterinario-solicitante">
+    <label>Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100" value="${esc(exam.veterinario_solicitante ?? '')}"></label>
+    <p>Deixe vazio para limpar o nome cadastrado.</p>
+    <button>Salvar veterinário solicitante</button></form>` : ''}
     <p>Pedido em ${formatDate(exam.criado)}</p>
     <h3>Motivo do exame</h3><p>${esc(exam.motivo)}</p>
     <a class="button" href="/exames/${exam.id}/laudo">${exam.publicado ? 'Abrir laudo' : 'Anexar e publicar laudo'}</a>
@@ -522,7 +557,8 @@ function examDetail(exam, user) {
   const pdf = assets.find(file => file.tipo === 'application/pdf');
   const images = assets.filter(file => file.tipo !== 'application/pdf');
   return `<section><p><strong>Tutor</strong> · ${esc(exam.tutor)}</p>
-    <p><strong>Solicitante</strong> · ${esc(accounts.get(exam.solicitante) ?? 'Tutor direto')}</p>
+    <p><strong>Conta solicitante</strong> · ${esc(accounts.get(exam.solicitante) ?? 'Tutor direto')}</p>
+    <p><strong>Veterinário solicitante</strong> · ${esc(exam.veterinario_solicitante || 'Não cadastrado')}</p>
     <p><strong>Motivo</strong> · ${esc(exam.motivo)}</p>
     ${user === 'admin' ? `<a href="/animais/${exam.animal}">Histórico do animal</a>` : ''}</section>
     ${pdf ? `<section><h2>Laudo publicado</h2><a class="button" href="/arquivos/${pdf.id}">Abrir PDF</a>
@@ -602,6 +638,10 @@ if (!all('PRAGMA table_info(animais)').some(column => column.name === 'tutor_id'
     UPDATE animais SET tutor_id = (SELECT id FROM tutores WHERE nome = animais.tutor AND telefone = animais.telefone);
     COMMIT;
   `);
+}
+
+if (!all('PRAGMA table_info(exames)').some(column => column.name === 'veterinario_solicitante')) {
+  db.exec('ALTER TABLE exames ADD COLUMN veterinario_solicitante TEXT CHECK (veterinario_solicitante IS NULL OR length(veterinario_solicitante) <= 100)');
 }
 
 const financialColumns = [
@@ -704,10 +744,14 @@ createServer(async (req, res) => {
       return send(res, 200, page('Novo exame', newExam(Number(url.searchParams.get('animal')), Number(url.searchParams.get('tutor'))), user));
     }
     if (path === '/exames' && req.method === 'POST' && user === 'admin') return await createExam(req, res);
-    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa)?$/);
+    const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa|\/veterinario-solicitante)?$/);
     if (examPath) {
       const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
       if (!allowed(user, exam)) throw error('Exame não encontrado.', 404);
+      if (examPath[2] === '/veterinario-solicitante' && req.method === 'POST') {
+        if (user !== 'admin') throw error('Página não encontrada.', 404);
+        return await saveRequestingVet(req, res, exam.id);
+      }
       if (examPath[2] === '/desfazer-baixa' && req.method === 'POST') {
         if (user !== 'admin') throw error('Página não encontrada.', 404);
         return await undoSettlement(req, res, exam.id, user);
