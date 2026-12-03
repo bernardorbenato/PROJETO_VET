@@ -36,6 +36,8 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
   });
   await mkdir(join(sandbox, 'data'));
   await copyFile(new URL('../server.mjs', import.meta.url), join(sandbox, 'server.mjs'));
+  await mkdir(join(sandbox, 'scripts'));
+  await copyFile(new URL('../scripts/piloto.mjs', import.meta.url), join(sandbox, 'scripts', 'piloto.mjs'));
   // Node resolves the project's dependencies through the copied server's parent directories.
   const pdf = await readFile(new URL('../amostras/laudo-ficticio.pdf', import.meta.url));
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
@@ -102,7 +104,10 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     stderr = '';
     child = spawn(process.execPath, ['--import', pathToFileURL(clockPath).href, join(sandbox, 'server.mjs')], {
       cwd: sandbox,
-      env: { ...process.env, VET_TEST_HOST: '127.0.0.1', VET_TEST_PORT: String(port) },
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(VET_|RENDER|NODE_ENV$|PORT$)/i.test(key))),
+        VET_MODE: 'demo', VET_TEST_HOST: '127.0.0.1', VET_TEST_PORT: String(port)
+      },
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
     });
     child.stderr.on('data', chunk => { stderr += chunk; });

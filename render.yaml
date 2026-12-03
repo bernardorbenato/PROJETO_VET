@@ -1,0 +1,38 @@
+# Preparação somente. Criar/contratar o serviço e cada deploy exigem aprovação.
+previews:
+  generation: "off"
+services:
+  - type: web
+    name: portal-vet-piloto
+    runtime: node
+    plan: 0.5c-512mb
+    repo: https://github.com/bernardorbenato/PROJETO_VET.git
+    branch: main
+    numInstances: 1
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /
+    disk:
+      name: piloto-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 26.14.0
+      - key: NODE_ENV
+        value: production
+      - key: VET_MODE
+        value: piloto
+      - key: VET_PERSISTENT_DIR
+        value: /var/data
+      - key: VET_DB_PATH
+        value: /var/data/piloto.sqlite
+      - key: VET_PUBLIC_ORIGIN
+        sync: false
+      - key: VET_CLINIC_NAME
+        sync: false
+      - key: VET_ADMIN_PASSWORD_HASH
+        sync: false
+      - key: VET_CLINIC_PASSWORD_HASH
+        sync: false

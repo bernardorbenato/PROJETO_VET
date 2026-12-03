@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, copyFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -46,7 +46,8 @@ function pdfForm(bytes = correctedPdf, type = 'application/pdf') {
 }
 
 test('Substituição de PDF por HTTP com banco isolado', { timeout: 60000 }, async t => {
-  const sandbox = await mkdtemp(join(tmpdir(), 'portal-vet-laudo-'));
+  const temporaryRoot = await realpath(tmpdir());
+  const sandbox = await mkdtemp(join(temporaryRoot, 'portal-vet-laudo-'));
   let child;
   let database;
   let stderr = '';
@@ -59,11 +60,14 @@ test('Substituição de PDF por HTTP com banco isolado', { timeout: 60000 }, asy
     }
     // Never delete a path outside this test's explicitly created temp directory.
     const resolvedSandbox = resolve(sandbox);
-    assert.equal(dirname(resolvedSandbox), resolve(tmpdir()));
+    assert.equal(dirname(resolvedSandbox), temporaryRoot);
     assert.ok(basename(resolvedSandbox).startsWith('portal-vet-laudo-'));
+    assert.equal(await realpath(resolvedSandbox), resolvedSandbox);
     await rm(resolvedSandbox, { recursive: true, force: true });
   });
   await copyFile(new URL('../server.mjs', import.meta.url), join(sandbox, 'server.mjs'));
+  await mkdir(join(sandbox, 'scripts'));
+  await copyFile(new URL('../scripts/piloto.mjs', import.meta.url), join(sandbox, 'scripts', 'piloto.mjs'));
 
   const reservation = createPortReservation();
   await new Promise((ready, reject) => {
@@ -75,7 +79,10 @@ test('Substituição de PDF por HTTP com banco isolado', { timeout: 60000 }, asy
   const base = 'http://127.0.0.1:' + port;
   child = spawn(process.execPath, [join(sandbox, 'server.mjs')], {
     cwd: sandbox,
-    env: { ...process.env, VET_TEST_HOST: '127.0.0.1', VET_TEST_PORT: String(port) },
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(VET_|RENDER|NODE_ENV$|PORT$)/i.test(key))),
+      VET_MODE: 'demo', VET_TEST_HOST: '127.0.0.1', VET_TEST_PORT: String(port)
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   });

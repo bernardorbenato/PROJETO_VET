@@ -1,6 +1,6 @@
 # Portal de Exames · ambiente de teste
 
-Requer Node.js 25 e npm. Na pasta `portal-vet-teste`, execute `npm ci` para instalar as versões registradas no lockfile. Depois execute `node server.mjs` e abra http://127.0.0.1:4177. Ctrl+C encerra o servidor. Os cadastros ficam em `data/teste.sqlite`.
+Runtime validado: **Node.js 26.14.0** e npm. Na pasta `portal-vet-teste`, execute `npm ci` para instalar as versões registradas no lockfile. Depois execute `node server.mjs` e abra http://127.0.0.1:4177. Sem configuração, o modo é **demo**, exclusivo do computador/rede privada. Ctrl+C encerra o servidor. Os cadastros de demonstração continuam em `data/teste.sqlite`.
 
 A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente dados e arquivos fictícios. Para testar o primeiro laudo, use `amostras/laudo-ficticio.pdf` e, se quiser testar ampliação, uma imagem fictícia JPG, PNG ou WebP.
 
@@ -50,7 +50,7 @@ Para receber parte do mês, marque somente os exames pagos e use **Dar baixa nos
 
 A data da baixa é a data em que o recebimento foi registrado no sistema, inclusive na conferência de um exame antigo já recebido. Ela não pretende reconstruir uma data histórica desconhecida de pagamento. Enquanto recebido, o exame fica bloqueado para edição dos dados financeiros. Para corrigir o registro de recebimento, use a ação individual de desfazer baixa descrita abaixo. Prontuário, PDFs, imagens e ordenação dos exames não são modificados pela conferência ou pela baixa.
 
-Execute `node --test` para rodar os testes de Financeiro e de substituição de PDF. Eles usam cópias temporárias do servidor e bancos fictícios, sem alterar o banco do projeto. A validação do Financeiro no iPad permanece **pendente**, incluindo filtro mensal, conferência, seleção dos exames, baixa e recuperação após perda de conexão.
+Execute `node --test` para rodar os testes de Financeiro, substituição de PDF e piloto. Eles usam cópias temporárias do servidor e bancos fictícios, sem alterar o banco do projeto. As suítes removem configurações de piloto herdadas do ambiente dos processos filhos; as duas suítes anteriores escolhem explicitamente o modo demo. A validação do Financeiro no iPad permanece **pendente**, incluindo filtro mensal, conferência, seleção dos exames, baixa e recuperação após perda de conexão.
 
 ## Exportar fechamento mensal em PDF
 
@@ -79,6 +79,71 @@ Os testes com `node --test` incluem migração, permissões, totais, rollback, r
 ## Validação pela interface
 
 No celular de desenvolvimento, o responsável pelo teste confirmou preencher, salvar, reabrir e limpar o nome de um exame existente, além de abrir a exportação financeira por clínica e mês. O cadastro de um novo pedido e o atendimento direto ao tutor nesse aparelho ainda precisam de validação manual; os dois caminhos passaram nos testes HTTP. No computador, a página de acesso foi aberta, mas a ferramenta interrompeu a automação por não conseguir confirmar a URL atual no Windows; o fluxo completo pela interface continua pendente. A inspeção visual do PDF foi concluída separadamente. O iPad e o celular da clínica continuam pendências do piloto.
+
+## Piloto remoto restrito (preparado localmente)
+
+Esta entrega prepara o piloto com **somente dados fictícios**, sem criar serviço, contratar hospedagem ou publicar. O `render.yaml` descreve um serviço Node pago, uma instância e disco persistente de 1 GB. O Node fica fixado em 26.14.0; o build usa `npm ci --omit=dev`. Publicação automática e ambientes de preview ficam desativados. A criação inicial e cada deploy manual de um commit específico precisam de aprovação. O uso real na Render ainda não foi validado. Consulte a [referência do Blueprint](https://render.com/docs/blueprint-spec) e as [restrições do disco persistente](https://render.com/docs/disks) antes da criação aprovada; o disco implica uma instância e breve indisponibilidade durante atualizações.
+
+### Configuração e credenciais
+
+O modo **piloto** não usa as credenciais de demonstração. Mantém os IDs `admin` (veterinária responsável) e `ekovet` (clínica piloto), preservando a propriedade dos exames; o nome da clínica é configurável. Outra clínica e veterinário autônomo não são contas habilitadas nesse modo. Não há cadastro público de contas. Não copie o banco local para o piloto: o serviço começa com um banco separado, alimentado exclusivamente com dados fictícios.
+
+Variáveis do serviço (nenhum segredo deve ser incluído no Git):
+
+| Variável | Finalidade |
+| --- | --- |
+| `NODE_VERSION` | Runtime fixado no Blueprint. |
+| `NODE_ENV` | Ambiente de produção; impede iniciar a demonstração no serviço remoto. |
+| `VET_MODE` | Seleção explícita do modo piloto. |
+| `VET_PUBLIC_ORIGIN` | Origem HTTPS exata do endereço público, sem caminho, credenciais ou barra final. Obrigatória. |
+| `VET_PERSISTENT_DIR` | Ponto de montagem já existente do disco persistente. Obrigatório. |
+| `VET_DB_PATH` | Caminho absoluto de um arquivo SQLite diretamente nesse disco. Obrigatório. |
+| `VET_CLINIC_NAME` | Rótulo da clínica piloto, até 100 caracteres. Obrigatório. |
+| `VET_ADMIN_PASSWORD_HASH` | Hash privado da senha exclusiva da veterinária. Obrigatório. |
+| `VET_CLINIC_PASSWORD_HASH` | Hash privado da senha exclusiva da clínica. Obrigatório. |
+| `PORT` | Porta interna fornecida pela Render. |
+
+Antes de abrir o banco, o piloto recusa configuração obrigatória ausente, origem sem HTTPS, hash inválido ou da senha antiga, disco inexistente e banco fora do diretório permitido. Não cria um diretório substituto para um disco ausente. `VET_TEST_HOST` e `VET_TEST_PORT` continuam exclusivos do modo demo. No piloto, o servidor escuta internamente em `0.0.0.0` e usa `PORT`; o HTTPS público é terminado pela Render.
+
+No computador, execute **duas vezes**, em uma sessão privada, `node scripts/piloto.mjs credencial`. Cada execução gera uma senha aleatória independente e seu hash scrypt com salt aleatório (N=32768, r=8, p=3). Entregue cada senha somente à pessoa autorizada e configure apenas o hash correspondente como segredo do serviço. Não salve a saída em logs, prints ou arquivos versionados. Nenhuma senha real foi criada nesta entrega. Para trocar uma senha, gere outra credencial, substitua seu hash no serviço e faça um deploy manual aprovado; o reinício invalida as sessões anteriores. A senha pública de demonstração é rejeitada no piloto mesmo se for tentada com uma conta válida.
+
+Os POSTs, incluindo login e saída, exigem `Origin` exatamente igual à origem HTTPS configurada. Origem ausente, `null`, HTTP ou de outro site retorna 403; `Host` e cabeçalhos encaminhados não concedem autorização. Cookies do piloto usam `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`, sem `Domain`, e duração de oito horas, também conferida pelo servidor. Sair invalida a sessão. Sessões ficam em memória e se perdem em reinícios; exames e arquivos ficam no banco. O login limita cinco tentativas inválidas por conta em quinze minutos, com limite global de trinta tentativas nesse intervalo e uma verificação scrypt de cada vez. Um bloqueio temporário pode afetar as duas pessoas durante tentativas abusivas.
+
+### Banco, backup e restauração
+
+O SQLite do piloto fica no caminho configurado no disco; PDFs e imagens são BLOBs no mesmo banco. O banco `data/teste.sqlite` do computador não é migrado nem usado pelos testes. Somente o conteúdo sob o ponto de montagem persiste entre deploys na Render; nunca use a pasta do código para o banco remoto.
+
+Faça backup antes de cada atualização manual e ao fim de cada dia de testes:
+
+```sh
+node scripts/piloto.mjs backup /var/data/piloto.sqlite /var/data/backups/piloto-DATA-HORA.sqlite
+```
+
+Use um nome novo a cada execução. O comando verifica a integridade e usa `VACUUM INTO` para obter uma cópia consistente, inclusive dos dados confirmados no WAL, sem copiar cegamente o arquivo aberto. O destino existente nunca é sobrescrito. Guarde também uma cópia protegida fora do serviço, obtida por SSH/SCP após a geração; mantenha acesso privado e confira sua integridade. O backup no mesmo disco ajuda a operação, mas não protege contra a perda desse disco. A execução diária e a transferência externa são manuais nesta versão.
+
+Teste a restauração em **outro arquivo**, preservando o banco atual:
+
+```sh
+node scripts/piloto.mjs restaurar /var/data/backups/piloto-DATA-HORA.sqlite /var/data/restaurado.sqlite
+```
+
+O comando verifica a origem e a cópia e recusa sobrescrever um banco existente. Para usar uma restauração no serviço, interrompa os acessos, preserve o banco anterior e selecione o arquivo restaurado por `VET_DB_PATH` em um deploy manual autorizado. Confira cadastros, IDs, histórico, finanças e abertura dos PDFs/imagens antes de liberar o acesso novamente. Os testes locais restauram em um segundo disco fictício, comparam todas as tabelas e os bytes dos anexos e abrem os mesmos links por HTTP. Não há rota pública de backup ou restauração.
+
+### Verificação e roteiro dos aparelhos
+
+Instale com `npm ci` no Node 26.14.0 e rode `node --test`, `node --check server.mjs` e `git diff --check`. A suíte `tests/piloto.test.mjs` cria uma cópia em `.cache/`, usa as dependências do projeto pela resolução normal do Node e simula o disco persistente com banco isolado. Os testes HTTP usam a origem HTTPS fictícia configurada e enviam o cookie manualmente ao servidor interno; isso não substitui a validação do HTTPS e do cookie pelo navegador na Render.
+
+A suíte cobre configuração obrigatória, senha antiga, somente duas contas, cookies, origem dos POSTs, expiração, saída, limitação de tentativas, cadastro, publicação, Financeiro, exportação, reinício, backup e restauração. Insere no banco um exame de outro solicitante sem habilitar sua conta: a clínica recebe 404 no prontuário, laudo e arquivos diretos. Um exame próprio ainda não publicado também retorna 404. A veterinária pode administrá-los; a clínica não altera cadastros, laudos ou finanças. Sem sessão, links protegidos retornam 401. As suítes anteriores continuam cobrindo substituição de PDF, histórico, correção de baixa e totais.
+
+Após a publicação remota ser aprovada e executada:
+
+1. **Veterinária no iPad:** entrar pelo HTTPS com sua senha exclusiva; cadastrar “Luna Fictícia”, “Tutor Fictício Ávila”, telefone fictício e “Dra. Lívia Fictícia”, escolhendo a conta da clínica piloto. Reabrir o cadastro e registrar outro exame para verificar o histórico.
+2. **Publicar:** anexar `amostras/laudo-ficticio.pdf` e uma imagem fictícia; abrir o prontuário, PDF e imagem. Em outro exame, deixar o laudo sem publicação para verificar a negativa de acesso da clínica. Registrar um atendimento direto ao tutor com PDF fictício para testar outro proprietário sem habilitar contas extras.
+3. **Financeiro no iPad:** conferir o primeiro exame em maio/2034 por R$ 25,00, Em aberto. Filtrar clínica e mês; exportar, abrir e salvar o PDF (total 25, recebido 0, em aberto 25). Testar também mês vazio e um relatório de várias páginas; conferir acentos, cabeçalhos e legibilidade.
+4. **Clínica no celular:** entrar com sua senha exclusiva, abrir somente seus exames publicados e comparar PDF/imagem. Tentar os links diretos do exame do tutor e dos arquivos, do exame não publicado e do Financeiro: acesso negado, 404. Sair e tentar reabrir um arquivo protegido: exigir novo login. No computador, conferir os códigos HTTP na aba Rede.
+5. **Operação remota:** após backup, reinício/deploy manual autorizado deve manter IDs e bytes; login novo deve ser necessário. Ensaiar a restauração em arquivo separado, sem trocar o banco em uso até a conferência.
+
+**Pendentes:** criação/validação na Render, HTTPS e cookies no navegador remoto, backup externo e restauração operacional no serviço, roteiro no iPad e no celular da clínica. Os testes anteriores confirmados no celular de desenvolvimento permanecem registrados acima e não equivalem à validação deste piloto.
 
 ## Desenvolvimento com o Codex no VS Code
 

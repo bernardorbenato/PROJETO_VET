@@ -1,10 +1,54 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parsePasswordHash, verifyPassword } from './scripts/piloto.mjs';
 
-mkdirSync(new URL('./data/', import.meta.url), { recursive: true });
-const db = new DatabaseSync(new URL('./data/teste.sqlite', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, '').split('/').map(decodeURIComponent).join('/'));
+const mode = process.env.VET_MODE ?? 'demo';
+if (!['demo', 'piloto'].includes(mode) ||
+    ((process.env.NODE_ENV === 'production' || process.env.RENDER) && mode !== 'piloto')) {
+  throw new Error('Defina VET_MODE=piloto no serviço remoto; demo é exclusivo do ambiente local.');
+}
+const pilot = mode === 'piloto';
+const required = name => {
+  if (!process.env[name]?.trim()) throw new Error('Configuração obrigatória ausente: ' + name);
+  return process.env[name];
+};
+let publicOrigin;
+let databasePath = fileURLToPath(new URL('./data/teste.sqlite', import.meta.url));
+const passwordHashes = new Map();
+let clinicName;
+if (pilot) {
+  const origin = required('VET_PUBLIC_ORIGIN');
+  const parsed = new URL(origin);
+  if (parsed.protocol !== 'https:' || parsed.origin !== origin) {
+    throw new Error('VET_PUBLIC_ORIGIN deve ser uma origem HTTPS, sem caminho, credenciais ou barra final.');
+  }
+  publicOrigin = origin;
+  const disk = required('VET_PERSISTENT_DIR');
+  databasePath = required('VET_DB_PATH');
+  // The mount must already exist. Never silently create an ephemeral replacement for it.
+  if (!isAbsolute(disk) || !isAbsolute(databasePath) || !existsSync(disk) ||
+      dirname(resolve(databasePath)) !== realpathSync(disk) ||
+      (existsSync(databasePath) && realpathSync(databasePath) !== resolve(databasePath))) {
+    throw new Error('VET_DB_PATH deve ser um arquivo diretamente no disco existente VET_PERSISTENT_DIR.');
+  }
+  clinicName = required('VET_CLINIC_NAME').trim();
+  if (clinicName.length > 100 || /[\u0000-\u001f\u007f]/.test(clinicName)) throw new Error('VET_CLINIC_NAME inválido.');
+  for (const [account, variable] of [['admin', 'VET_ADMIN_PASSWORD_HASH'], ['ekovet', 'VET_CLINIC_PASSWORD_HASH']]) {
+    const encoded = required(variable);
+    parsePasswordHash(encoded);
+    if (await verifyPassword('teste-vet-2027', encoded)) throw new Error(variable + ' não pode usar a senha de demonstração.');
+    passwordHashes.set(account, encoded);
+  }
+  if (passwordHashes.get('admin') === passwordHashes.get('ekovet')) throw new Error('Configure credenciais independentes para as duas contas.');
+  process.umask(0o077);
+}
+mkdirSync(dirname(databasePath), { recursive: true });
+const db = new DatabaseSync(databasePath);
+db.exec('PRAGMA busy_timeout = 5000');
 db.exec(`
   CREATE TABLE IF NOT EXISTS animais (
     id INTEGER PRIMARY KEY, nome TEXT NOT NULL, tutor TEXT NOT NULL, telefone TEXT NOT NULL
@@ -20,13 +64,46 @@ db.exec(`
   );
 `);
 
-const accounts = new Map([
+const accounts = new Map(pilot ? [['admin', 'Veterinária'], ['ekovet', clinicName]] : [
   ['admin', 'Veterinária'],
   ['ekovet', 'Ekovet · teste'],
   ['outra-clinica', 'Outra clínica · teste'],
   ['vet-autonomo', 'Veterinário autônomo · teste']
 ]);
 const sessions = new Map();
+const sessionLifetime = 8 * 60 * 60 * 1000;
+const cookieName = pilot ? '__Host-vet_piloto' : 'vet_teste';
+const cookieFlags = '; HttpOnly; SameSite=Strict; Path=/' + (pilot ? '; Secure' : '');
+const loginAttempts = new Map();
+let checkingPassword = false;
+
+async function authenticate(account, password) {
+  if (!pilot) return accounts.has(account) && password === 'teste-vet-2027';
+  const now = performance.now();
+  for (const [key, entry] of loginAttempts) if (entry.until <= now) loginAttempts.delete(key);
+  const key = accounts.has(account) ? account : 'desconhecida';
+  for (const [bucket, maximum] of [[key, 5], ['total', 30]]) {
+    const entry = loginAttempts.get(bucket);
+    if (entry?.count >= maximum) throw error('Muitas tentativas. Aguarde 15 minutos e tente novamente.', 429);
+  }
+  if (checkingPassword) throw error('Aguarde e tente entrar novamente.', 429);
+  for (const bucket of [key, 'total']) {
+    const entry = loginAttempts.get(bucket) ?? { count: 0, until: now + 15 * 60 * 1000 };
+    entry.count++;
+    loginAttempts.set(bucket, entry);
+  }
+  checkingPassword = true;
+  try {
+    // Use the same expensive verification for unknown accounts; never trust forwarded IP headers.
+    const valid = typeof password === 'string' && password.length <= 256 &&
+      await verifyPassword(password, passwordHashes.get(account) ?? passwordHashes.get('admin'));
+    if (!accounts.has(account) || password === 'teste-vet-2027' || !valid) return false;
+    loginAttempts.delete(key);
+    return true;
+  } finally {
+    checkingPassword = false;
+  }
+}
 const mime = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
 const esc = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -124,7 +201,7 @@ function formatDate(value) {
   });
 }
 
-const clinicIds = new Set(['ekovet', 'outra-clinica']);
+const clinicIds = new Set(pilot ? ['ekovet'] : ['ekovet', 'outra-clinica']);
 const money = cents => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 const day = value => value.split('-').reverse().join('/');
 const financialLabels = { a_conferir: 'A conferir', em_aberto: 'Em aberto', recebido: 'Recebido' };
@@ -686,39 +763,47 @@ try {
   throw failure;
 }
 
-const host = process.env.VET_TEST_HOST || '127.0.0.1';
-const port = Number(process.env.VET_TEST_PORT || 4177);
+const host = pilot ? '0.0.0.0' : process.env.VET_TEST_HOST || '127.0.0.1';
+const port = Number(pilot ? process.env.PORT || 10000 : process.env.VET_TEST_PORT || 4177);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Porta inválida.');
 createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
-  const token = req.headers.cookie?.match(/(?:^|; )vet_teste=([^;]+)/)?.[1];
-  const user = sessions.get(token);
+  if (pilot) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  const token = req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
+  const session = sessions.get(token);
+  if (session && session.expiresAt <= performance.now()) sessions.delete(token);
+  const user = sessions.get(token)?.account;
   try {
     const url = new URL(req.url, 'http://local');
     const path = url.pathname;
-    if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
+    if (req.method === 'POST' && (pilot
+      ? req.headers.origin !== publicOrigin
+      : req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
       throw error('Origem inválida.', 403);
     }
     if (path === '/entrar' && req.method === 'POST') {
       const form = await formData(req);
       const account = form.get('conta');
-      if (!accounts.has(account) || form.get('senha') !== 'teste-vet-2027') throw error('Conta ou senha inválida.', 401);
+      if (form.getAll('conta').length !== 1 || form.getAll('senha').length !== 1 ||
+          !await authenticate(account, form.get('senha'))) throw error('Conta ou senha inválida.', 401);
       sessions.delete(token);
-      const session = randomUUID();
-      sessions.set(session, account);
-      return redirect(res, '/', 'vet_teste=' + session + '; HttpOnly; SameSite=Strict; Path=/');
+      const sessionToken = randomUUID();
+      for (const [key, value] of sessions) if (value.expiresAt <= performance.now()) sessions.delete(key);
+      sessions.set(sessionToken, { account, expiresAt: pilot ? performance.now() + sessionLifetime : Infinity });
+      return redirect(res, '/', cookieName + '=' + sessionToken + (pilot ? '; Max-Age=28800' : '') + cookieFlags);
     }
     if (!user) {
       if (path !== '/' || req.method !== 'GET') throw error('Entre para acessar esta página.', 401);
-      return send(res, 200, page('Entrar no ambiente de teste', `<section><p>Use somente dados fictícios.</p>
-        <form method="post" action="/entrar"><label>Conta de teste<select name="conta">
+      return send(res, 200, page(pilot ? 'Entrar no piloto' : 'Entrar no ambiente de teste', `<section><p>Use somente dados fictícios.</p>
+        <form method="post" action="/entrar"><label>Conta<select name="conta">
         ${[...accounts].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
         </select></label><label>Senha<input type="password" name="senha" required></label><button>Entrar</button></form></section>`));
     }
     if (path === '/sair' && req.method === 'POST') {
       sessions.delete(token);
-      return redirect(res, '/', 'vet_teste=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/');
+      return redirect(res, '/', cookieName + '=; Max-Age=0' + cookieFlags);
     }
     if (path === '/' && req.method === 'GET') {
       const query = 'SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal';
@@ -808,4 +893,4 @@ createServer(async (req, res) => {
     if (!failure.status) console.error(failure);
     send(res, failure.status || 500, page('Não foi possível concluir', `<p>${esc(failure.status ? failure.message : 'Erro interno.')}</p><a href="/">Voltar aos exames</a>`, user));
   }
-}).listen(port, host, () => console.log(`Portal de teste disponível em http://${host}:${port}`));
+}).listen(port, host, () => console.log(pilot ? `Portal piloto disponível em ${publicOrigin}` : `Portal de teste disponível em http://${host}:${port}`));
