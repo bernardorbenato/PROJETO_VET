@@ -141,27 +141,148 @@ async function saveRequestingVet(req, res, id) {
   redirect(res, '/exames/' + id + '#veterinario-solicitante');
 }
 
-function page(title, body, user) {
-  return `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+function page(title, body, user, { access = false, active = '', action = '' } = {}) {
+  const navigation = user === 'admin'
+    ? [['/', 'Exames', 'exams'], ['/tutores', 'Tutores', 'tutors'], ['/financeiro', 'Financeiro', 'finance']]
+    : [['/', 'Exames', 'exams']];
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} | Portal de Exames</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;background:#f1f6f5;color:#152e32;font:16px/1.5 system-ui,sans-serif}
-    header{background:#103638;color:white;padding:16px max(20px, calc((100% - 880px)/2));display:flex;gap:16px;align-items:center;justify-content:space-between}
-    header a{color:white;text-decoration:none;font-weight:750}header form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-    main{max-width:920px;margin:auto;padding:32px 20px}h1{line-height:1.15;margin:0 0 20px}h2{font-size:20px}
-    section,article{background:white;border:1px solid #cfdfdc;border-radius:14px;padding:20px;margin:14px 0}
-    .row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
-    label{display:grid;gap:4px;font-weight:600;margin:12px 0}input,select,textarea,button,.button{font:inherit;padding:10px 12px;border-radius:8px}
-    input,select,textarea{width:100%;min-width:0;border:1px solid #809a97;background:white;color:inherit}
-    button,.button{display:inline-block;border:0;background:#116352;color:white;text-decoration:none;cursor:pointer;font-weight:650}
-    header button{background:#daeae7;color:#103638}a{color:#075748}img{max-width:100%;height:auto}
-    .table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid #cfdfdc}
-    input[type=checkbox]{width:24px;height:24px;flex-shrink:0}td label{display:flex;align-items:center;gap:8px;font-weight:400}
-    .status{background:#e5f3ee;padding:4px 10px;border-radius:20px;font-weight:600}.muted{color:#425e62}p{overflow-wrap:anywhere}
+    :root {
+      color-scheme: light;
+      --ink: #152e2a;
+      --muted: #4d645e;
+      --brand: #10604f;
+      --deep: #0c362e;
+      --paper: #f3f6f3;
+      --line: #d8e4de;
+      --shadow: 0 2px 4px #0c362e09, 0 12px 28px #0c362e08;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+    a { color: var(--brand); text-underline-offset: 3px; font-weight: 600; }
+    :focus-visible { outline: 3px solid #268e79; outline-offset: 3px; }
+    .site-header { background: var(--deep); color: #fff; }
+    .header-inner { max-width: 1200px; min-height: 76px; margin: auto; padding: 12px 32px; display: flex; align-items: center; gap: 32px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; font-size: 17px; font-weight: 750; }
+    .brand-mark, .access-mark { display: grid; place-items: center; flex: none; color: var(--deep); background: #c4e9d9; border-radius: 12px; }
+    .brand-mark { width: 38px; height: 38px; font-size: 25px; line-height: 1; }
+    .site-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+    .site-nav a { padding: 10px 12px; border-radius: 8px; color: #d0e7df; text-decoration: none; font-size: 14px; }
+    .site-nav a:hover, .site-nav a[aria-current] { color: #fff; background: #ffffff1c; }
+    .account { min-width: 0; margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 14px; }
+    .account span { min-width: 0; overflow-wrap: anywhere; }
+    .account button { padding-inline: 14px; background: #ffffff12; border-color: #ffffff55; }
+    .account button:hover { background: #ffffff2c; }
+    main { max-width: 1200px; margin: auto; padding: 36px 32px 64px; }
+    h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; }
+    h1 { margin: 0; font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -.038em; }
+    h2 { margin: 0 0 14px; font-size: 1.25rem; letter-spacing: -.017em; }
+    h3 { font-size: 1.04rem; }
+    p { overflow-wrap: anywhere; }
+    .page-heading { margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+    section, article { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin: 16px 0; box-shadow: var(--shadow); }
+    section article { box-shadow: none; }
+    section > :first-child, article > :first-child { margin-top: 0; }
+    section > :last-child, article > :last-child { margin-bottom: 0; }
+    label { display: grid; gap: 6px; font-weight: 650; margin: 0 0 16px; }
+    input, select, textarea, button, .button { font: inherit; border-radius: 9px; min-height: 44px; }
+    input, select, textarea { width: 100%; min-width: 0; border: 1px solid #8da9a0; background: #fcfefd; color: inherit; padding: 9px 12px; }
+    input[readonly] { background: var(--paper); }
+    textarea { min-height: 98px; resize: vertical; }
+    input[type=file] { padding: 6px; }
+    input::file-selector-button { margin-right: 8px; padding: 6px 10px; border: 0; border-radius: 5px; color: var(--deep); background: #e3efe9; font: inherit; cursor: pointer; }
+    fieldset { min-width: 0; margin: 0 0 18px; padding: 14px 16px 0; border: 1px solid var(--line); border-radius: 12px; }
+    legend { padding: 0 6px; color: var(--muted); font-weight: 650; }
+    button, .button { display: inline-flex; align-items: center; justify-content: center; padding: 9px 16px; border: 1px solid transparent; background: var(--brand); color: #fff; text-decoration: none; cursor: pointer; font-weight: 700; }
+    button:hover, .button:hover { background: var(--deep); }
+    button:disabled { background: #e7eeea; color: #4d645e; cursor: default; }
+    .button-secondary, .finance-filter button[formaction] { color: var(--brand); background: #fff; border-color: #a8c6bc; }
+    .button-secondary:hover, .finance-filter button[formaction]:hover { color: var(--deep); background: #e7f3ed; }
+    .exam-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px; margin: 10px 0; }
+    .exam-copy { min-width: 0; overflow-wrap: anywhere; }
+    .exam-name { display: block; font-size: 1.12rem; }
+    .exam-type { display: block; color: var(--brand); font-size: .81rem; font-weight: 700; }
+    .exam-card .muted { margin-top: 2px; font-size: .88rem; }
+    .status { display: inline-flex; align-items: center; gap: 7px; justify-self: start; border-radius: 20px; padding: 5px 10px; background: #e3f3e9; color: #215a3c; font-size: .82rem; font-weight: 700; }
+    .status::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
+    .status-pending { background: #fff0d6; color: #74471b; }
+    .section-heading { margin: 27px 0 9px; }
+    .section-heading span { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 20px; background: #e2ede7; color: var(--muted); font-size: .8rem; vertical-align: middle; }
+    .empty { border-style: dashed; color: var(--muted); box-shadow: none; }
+    .muted { color: var(--muted); }
+    .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+    table { width: 100%; min-width: 680px; border-collapse: collapse; }
+    th, td { text-align: left; vertical-align: top; padding: 12px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); background: #eff5f1; font-size: .85rem; }
+    tr:last-child td { border-bottom: 0; }
+    td label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
+    input[type=checkbox] { width: 22px; min-height: 0; height: 22px; flex: none; accent-color: var(--brand); }
+    .finance-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+    .finance-filter label { flex: 1 1 180px; margin: 0; }
+    .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+    .metric { padding: 14px 16px; margin: 0; background: #edf4ef; border-radius: 12px; font-size: clamp(1.1rem, 2.5vw, 1.7rem); font-weight: 750; letter-spacing: -.03em; }
+    .metric strong { display: block; margin-bottom: 3px; color: var(--muted); font-size: .9rem; font-weight: 650; letter-spacing: normal; }
+    .metric-received { background: #e4f3e9; }
+    .metric-open { background: #fff2dd; }
+    .chart-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .chart-heading h2 { margin: 0; }
+    .chart-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .chart-meta p { margin: 0; padding: 11px 14px; background: var(--paper); border-radius: 10px; min-width: 0; }
+    .exam-form, .quick-registration { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
+    .exam-form label, .exam-form fieldset { margin: 0; }
+    .exam-form .full-width { grid-column: 1 / -1; }
+    .exam-form button { justify-self: start; }
+    .quick-registration { padding-bottom: 14px; }
+    [role=status] { padding: 12px 16px; border: 1px solid #a8c6bc; border-radius: 10px; background: #e4f3e9; color: #215a3c; }
+    .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
+    .images img { display: block; width: 100%; height: auto; max-height: 360px; object-fit: contain; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+    .access { min-height: calc(100dvh - 76px); display: grid; align-items: center; }
+    .access-layout { display: grid; grid-template-columns: 1fr 1fr; padding: 0; overflow: hidden; margin: 0; }
+    .access-intro { padding: clamp(28px, 6vw, 72px); color: #fff; background: radial-gradient(ellipse at 100% 100%, #246e5c, transparent 75%), var(--deep); }
+    .access-intro h1 { max-width: 10ch; }
+    .access-intro p { color: #dbebe5; margin-bottom: 0; }
+    .access-mark { width: 50px; height: 50px; font-size: 33px; margin-bottom: 34px; }
+    .access-form { align-self: center; padding: clamp(24px, 5vw, 56px); }
+    .access-form button { width: 100%; }
+    @media (max-width: 760px) {
+      .header-inner { gap: 8px 16px; padding-inline: 20px; flex-wrap: wrap; }
+      .site-nav { order: 3; flex-basis: 100%; }
+      main { padding: 26px 20px 48px; }
+    }
+    @media (max-width: 540px) {
+      .header-inner { padding-inline: 14px; }
+      .brand { font-size: .95rem; gap: 8px; }
+      .brand-mark { width: 31px; height: 31px; }
+      .account { gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+      .account button { padding-inline: 10px; }
+      main { padding-inline: 14px; }
+      section, article { padding: 16px; }
+      .exam-card { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+      .exam-copy { grid-column: 1 / -1; }
+      .exam-card .button { padding-inline: 10px; font-size: .85rem; }
+      .metrics, .chart-meta, .access-layout, .exam-form, .quick-registration { grid-template-columns: 1fr; }
+      .access-mark { display: none; }
+      .access-intro h1 { max-width: none; }
+    }
+    @media (max-width: 370px) {
+      .exam-card { grid-template-columns: 1fr; }
+      .exam-card .button { justify-self: start; }
+    }
   </style>
-  <header><a href="/">Portal de Exames</a>${user ? `<form method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}</header>
-  <main><h1>${esc(title)}</h1>${body}</main></html>`;
+  </head><body>
+    <header class="site-header"><div class="header-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">+</span>Portal de Exames</a>
+      ${user ? `<nav class="site-nav" aria-label="Menu principal">${navigation.map(([href, label, item]) =>
+        `<a href="${href}"${active === item ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+      <form class="account" method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}
+    </div></header>
+    ${access ? `<main class="access"><section class="access-layout">
+      <div class="access-intro"><div class="access-mark" aria-hidden="true">+</div><h1>${esc(title)}</h1>
+      <p>Acesse os exames e laudos da sua conta.</p></div><div class="access-form">${body}</div>
+    </section></main>` : `<main><div class="page-heading"><h1>${esc(title)}</h1>${action}</div>${body}</main>`}
+  </body></html>`;
 }
 
 function send(res, status, body, type = 'text/html; charset=utf-8') {
@@ -456,14 +577,16 @@ function financePage(params) {
     <td>${day(exam.data_exame)}</td><td><a href="/exames/${exam.id}">${esc(exam.nome)}</a></td>
     <td>${esc(exam.tutor)}</td><td>${esc(exam.tipo)}</td><td>${money(exam.valor_centavos)}</td>
     <td>${esc(financialLabels[exam.financeiro_situacao])}${exam.baixado_em ? '<br>Baixa em ' + formatDate(exam.baixado_em) : ''}</td></tr>`).join('');
-  return `<p><a href="/">Voltar aos exames</a></p><section><form action="/financeiro">
+  return `<section><form class="finance-filter" action="/financeiro">
     <label>Clínica<select name="clinica">${options}</select></label>
     <label>Mês de realização<input type="month" name="mes" value="${month}" required></label><button>Consultar</button><button formaction="/financeiro/pdf">Exportar PDF</button></form></section>
-    <section><h2>Totais dos exames do mês selecionado</h2><p>Mês de realização: ${month.slice(5)}/${month.slice(0, 4)} · ${esc(accounts.get(clinic))}</p>
-    <p><strong>Total conferido:</strong> ${money(totals.total)}</p>
-    <p><strong>Recebido:</strong> ${money(totals.recebido)}</p>
-    <p><strong>Em aberto:</strong> ${money(totals.em_aberto)}</p>
-    <p>Os totais seguem a data de realização do exame, mesmo quando a baixa foi registrada em outro mês.</p></section>
+    <section><h2>Totais dos exames do mês selecionado</h2><p class="muted">${month.slice(5)}/${month.slice(0, 4)} · ${esc(accounts.get(clinic))}</p>
+    <div class="metrics">
+      <p class="metric"><strong>Total conferido:</strong> ${money(totals.total)}</p>
+      <p class="metric metric-received"><strong>Recebido:</strong> ${money(totals.recebido)}</p>
+      <p class="metric metric-open"><strong>Em aberto:</strong> ${money(totals.em_aberto)}</p>
+    </div>
+    <p class="muted">Os totais seguem a data de realização do exame, mesmo quando a baixa foi registrada em outro mês.</p></section>
     <section><h2>Exames do mês selecionado</h2>${exams.length ? `<form method="post" action="/financeiro/baixar">
     <input type="hidden" name="clinica" value="${clinic}"><input type="hidden" name="mes" value="${month}">
     <div class="table-scroll"><table><thead><tr><th>Baixa</th><th>Realização</th><th>Animal</th><th>Tutor</th><th>Tipo</th><th>Valor</th><th>Situação</th></tr></thead>
@@ -512,11 +635,23 @@ async function settleSelected(req, res) {
   redirect(res, financeUrl(clinic, month));
 }
 
+function examStatus(exam) {
+  return exam.publicado
+    ? '<span class="status">Publicado</span>'
+    : '<span class="status status-pending">Aguardando laudo</span>';
+}
+
 function examCard(exam) {
-  return `<article class="row"><div><strong>${esc(exam.tipo)} · ${esc(exam.nome)}</strong>
+  return `<article class="exam-card"><div class="exam-copy"><span class="exam-type">${esc(exam.tipo)}</span>
+    <strong class="exam-name">${esc(exam.nome)}</strong>
     <div class="muted">${esc(exam.tutor)} · Pedido em ${formatDate(exam.criado)}</div></div>
-    <span class="status">${exam.publicado ? 'Publicado' : 'Aguardando laudo'}</span>
-    <a href="/exames/${exam.id}">Abrir prontuário</a></article>`;
+    ${examStatus(exam)}
+    <a class="button button-secondary" href="/exames/${exam.id}">Abrir prontuário</a></article>`;
+}
+
+function examGroup(title, exams, empty) {
+  return `<h2 class="section-heading">${title} <span>${exams.length}</span></h2>
+    ${exams.map(examCard).join('') || `<article class="empty">${empty}</article>`}`;
 }
 
 function newExam(animalId, tutorId) {
@@ -526,16 +661,16 @@ function newExam(animalId, tutorId) {
     `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
   const requesters = [...accounts].filter(([id]) => id !== 'admin').map(([id, label]) =>
     `<option value="${id}">${esc(label)}</option>`).join('');
-  return `<section><form method="post" action="/exames">
-    <label>Animal cadastrado<select name="animal"><option value="">Fazer cadastro rápido</option>${options}</select></label>
-    <fieldset id="cadastro"><legend>Cadastro rápido</legend>
+  return `<section><form class="exam-form" method="post" action="/exames">
+    <label class="full-width">Animal cadastrado<select name="animal"><option value="">Fazer cadastro rápido</option>${options}</select></label>
+    <fieldset class="full-width" id="cadastro"><legend>Cadastro rápido</legend><div class="quick-registration">
     <label>Nome do animal<input name="nome" maxlength="100"></label>
     <label>Nome do tutor<input name="tutor" maxlength="100" value="${esc(tutor?.nome ?? '')}" ${tutor ? 'readonly' : ''}></label>
-    <label>Telefone fictício<input name="telefone" inputmode="tel" maxlength="30" value="${esc(tutor?.telefone ?? '')}" ${tutor ? 'readonly' : ''}></label></fieldset>
+    <label>Telefone fictício<input name="telefone" inputmode="tel" maxlength="30" value="${esc(tutor?.telefone ?? '')}" ${tutor ? 'readonly' : ''}></label></div></fieldset>
     <label>Tipo de exame<select name="tipo"><option>Ultrassom</option><option>Raio-X</option></select></label>
     <label>Conta solicitante<select name="solicitante"><option value="">Tutor direto</option>${requesters}</select></label>
-    <label>Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100"></label>
-    <label>Motivo do pedido<textarea name="motivo" maxlength="1000" required></textarea></label>
+    <label class="full-width">Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100"></label>
+    <label class="full-width">Motivo do pedido<textarea name="motivo" maxlength="1000" required></textarea></label>
     <button>Salvar pedido</button>
     </form></section>
     <script>
@@ -589,18 +724,21 @@ function animalHistory(id) {
 
 function chart(exam, user) {
   const previous = animalHistory(exam.animal).filter(item => item.id < exam.id && allowed(user, item));
-  return `<section><h2>${esc(exam.tipo)}</h2>
-    <p>Tutor · ${esc(exam.tutor)}</p>
-    <p>Conta solicitante · ${esc(accounts.get(exam.solicitante) ?? 'Tutor direto')}</p>
-    <p>Veterinário solicitante · <strong>${esc(exam.veterinario_solicitante || 'Não cadastrado')}</strong></p>
-    ${user === 'admin' ? `<form id="veterinario-solicitante" method="post" action="/exames/${exam.id}/veterinario-solicitante">
-    <label>Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100" value="${esc(exam.veterinario_solicitante ?? '')}"></label>
-    <p>Deixe vazio para limpar o nome cadastrado.</p>
-    <button>Salvar veterinário solicitante</button></form>` : ''}
-    <p>Pedido em ${formatDate(exam.criado)}</p>
+  return `<section><div class="chart-heading"><h2>${esc(exam.tipo)}</h2>${examStatus(exam)}</div>
+    <div class="chart-meta">
+      <p>Tutor · ${esc(exam.tutor)}</p>
+      <p>Conta solicitante · ${esc(accounts.get(exam.solicitante) ?? 'Tutor direto')}</p>
+      <p>Veterinário solicitante · <strong>${esc(exam.veterinario_solicitante || 'Não cadastrado')}</strong></p>
+      <p>Pedido em ${formatDate(exam.criado)}</p>
+    </div>
     <h3>Motivo do exame</h3><p>${esc(exam.motivo)}</p>
     <a class="button" href="/exames/${exam.id}/laudo">${exam.publicado ? 'Abrir laudo' : 'Anexar e publicar laudo'}</a>
     ${user === 'admin' ? `<p><a href="/animais/${exam.animal}">Ver histórico completo do animal</a></p>` : ''}</section>
+    ${user === 'admin' ? `<section><h2>Editar veterinário solicitante</h2>
+    <form id="veterinario-solicitante" method="post" action="/exames/${exam.id}/veterinario-solicitante">
+    <label>Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100" value="${esc(exam.veterinario_solicitante ?? '')}"></label>
+    <p>Deixe vazio para limpar o nome cadastrado.</p>
+    <button>Salvar veterinário solicitante</button></form></section>` : ''}
     ${user === 'admin' ? financialSection(exam) : ''}
     <h2>Exames anteriores</h2>
     ${previous.map(item => examCard(item)).join('') || '<p>Nenhum exame anterior disponível.</p>'}`;
@@ -639,7 +777,8 @@ function examDetail(exam, user) {
     <p><strong>Motivo</strong> · ${esc(exam.motivo)}</p>
     ${user === 'admin' ? `<a href="/animais/${exam.animal}">Histórico do animal</a>` : ''}</section>
     ${pdf ? `<section><h2>Laudo publicado</h2><a class="button" href="/arquivos/${pdf.id}">Abrir PDF</a>
-      ${images.map((img, i) => `<p><a href="/arquivos/${img.id}"><img loading="lazy" src="/arquivos/${img.id}" alt="Ampliar imagem ${i + 1}"></a></p>`).join('')}</section>` : ''}
+      ${images.length ? `<div class="images">${images.map((img, i) =>
+        `<a href="/arquivos/${img.id}"><img loading="lazy" src="/arquivos/${img.id}" alt="Ampliar imagem ${i + 1}"></a>`).join('')}</div>` : ''}</section>` : ''}
     ${user === 'admin' && exam.publicado && pdf ? `<section><h2>Substituir PDF</h2>
     <form method="post" enctype="multipart/form-data" action="/exames/${exam.id}/substituir-pdf">
     <label>PDF corrigido<input type="file" name="pdf" accept="application/pdf,.pdf" required></label>
@@ -796,10 +935,10 @@ createServer(async (req, res) => {
     }
     if (!user) {
       if (path !== '/' || req.method !== 'GET') throw error('Entre para acessar esta página.', 401);
-      return send(res, 200, page(pilot ? 'Entrar no piloto' : 'Entrar no ambiente de teste', `<section><p>Use somente dados fictícios.</p>
+      return send(res, 200, page(pilot ? 'Entrar no piloto' : 'Entrar no ambiente de teste', `<p class="muted">Use somente dados fictícios.</p>
         <form method="post" action="/entrar"><label>Conta<select name="conta">
         ${[...accounts].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
-        </select></label><label>Senha<input type="password" name="senha" required></label><button>Entrar</button></form></section>`));
+        </select></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label><button>Entrar</button></form>`, null, { access: true }));
     }
     if (path === '/sair' && req.method === 'POST') {
       sessions.delete(token);
@@ -810,12 +949,18 @@ createServer(async (req, res) => {
       const exams = user === 'admin'
         ? all(query + ' ORDER BY e.publicado ASC, e.id DESC')
         : all(query + ' WHERE e.publicado = 1 AND e.solicitante = ? ORDER BY e.id DESC', user);
-      return send(res, 200, page('Exames', `${user === 'admin' ? '<a class="button" href="/novo">Novo exame</a> <a href="/tutores">Tutores</a> <a href="/financeiro">Financeiro</a>' : ''}
-        ${exams.map(examCard).join('') || '<section>Nenhum exame disponível.</section>'}`, user));
+      const pending = user === 'admin'
+        ? examGroup('Aguardando laudo', exams.filter(exam => !exam.publicado), 'Nenhum exame aguardando laudo.')
+        : '';
+      return send(res, 200, page('Exames', pending +
+        examGroup('Laudos publicados', exams.filter(exam => exam.publicado), 'Nenhum exame disponível.'), user, {
+        active: 'exams',
+        action: user === 'admin' ? '<a class="button" href="/novo">Novo exame</a>' : ''
+      }));
     }
     if (path === '/financeiro' || path === '/financeiro/baixar' || path === '/financeiro/pdf') {
       if (user !== 'admin') throw error('Página não encontrada.', 404);
-      if (path === '/financeiro' && req.method === 'GET') return send(res, 200, page('Financeiro', financePage(url.searchParams), user));
+      if (path === '/financeiro' && req.method === 'GET') return send(res, 200, page('Financeiro', financePage(url.searchParams), user, { active: 'finance' }));
       if (path === '/financeiro/pdf' && req.method === 'GET') {
         const report = monthlyFinance(url.searchParams);
         const bytes = await financePdf(report);
@@ -867,7 +1012,7 @@ createServer(async (req, res) => {
       return redirect(res, '/tutores/' + get('SELECT id FROM tutores WHERE nome = ? AND telefone = ?', name, phone).id);
     }
     if (user === 'admin' && path === '/tutores' && req.method === 'GET') {
-      return send(res, 200, page('Tutores', tutorList(url.searchParams), user));
+      return send(res, 200, page('Tutores', tutorList(url.searchParams), user, { active: 'tutors' }));
     }
     if (user === 'admin' && tutorPath && req.method === 'GET') {
       const tutor = get('SELECT * FROM tutores WHERE id = ?', tutorPath[1]);
