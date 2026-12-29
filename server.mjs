@@ -104,7 +104,7 @@ async function authenticate(account, password) {
     checkingPassword = false;
   }
 }
-const mime = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
+const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const esc = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const get = (sql, ...params) => db.prepare(sql).get(...params);
@@ -791,14 +791,11 @@ function examDetail(exam, user) {
     <p class="muted">Use arquivos fictícios. Limite de 25 MB por envio.</p><button>Publicar</button></form></section>` : ''}`;
 }
 
-async function replacePdf(req, res, exam) {
-  const pdf = get('SELECT id FROM arquivos WHERE exame = ? AND tipo = ? ORDER BY id LIMIT 1', exam.id, 'application/pdf');
-  if (!exam.publicado || !pdf) throw error('Este exame ainda não tem um PDF publicado para substituir.', 409);
-  const form = await formData(req);
+async function validatedPdfBytes(form) {
   const file = form.get('pdf');
   if (form.getAll('pdf').length !== 1 || !(file instanceof File) ||
       file.type !== 'application/pdf' || !file.size) {
-    throw error('Anexe um único PDF corrigido, com conteúdo.');
+    throw error('Anexe um único PDF com conteúdo.');
   }
   const bytes = Buffer.from(await file.arrayBuffer());
   // Check both ends; the MIME type alone also accepts renamed or truncated files.
@@ -806,6 +803,14 @@ async function replacePdf(req, res, exam) {
       !/%%EOF[\t\n\f\r ]*$/.test(bytes.subarray(-1024).toString('latin1'))) {
     throw error('O arquivo não contém um PDF completo.');
   }
+  return bytes;
+}
+
+async function replacePdf(req, res, exam) {
+  const pdf = get('SELECT id FROM arquivos WHERE exame = ? AND tipo = ? ORDER BY id LIMIT 1', exam.id, 'application/pdf');
+  if (!exam.publicado || !pdf) throw error('Este exame ainda não tem um PDF publicado para substituir.', 409);
+  const form = await formData(req);
+  const bytes = await validatedPdfBytes(form);
   db.exec('BEGIN');
   try {
     if (!run('UPDATE arquivos SET bytes = ? WHERE id = ? AND exame = ? AND tipo = ?',
@@ -822,15 +827,13 @@ async function replacePdf(req, res, exam) {
 
 async function publish(req, res, id) {
   const form = await formData(req);
-  const pdf = form.get('pdf');
+  const pdf = await validatedPdfBytes(form);
   const images = form.getAll('imagens').filter(item => item.size !== 0);
-  if (!(pdf instanceof File) || pdf.type !== 'application/pdf' || !pdf.size ||
-      images.some(item => !(item instanceof File) || !mime.has(item.type) || item.type === 'application/pdf')) {
-    throw error('Anexe um PDF e use imagens JPG, PNG ou WebP.');
+  if (images.some(item => !(item instanceof File) || !imageTypes.has(item.type))) {
+    throw error('Use imagens JPG, PNG ou WebP.');
   }
-  const assets = await Promise.all([pdf, ...images].map(async file => ({
-    type: file.type, bytes: Buffer.from(await file.arrayBuffer())
-  })));
+  const assets = [{ type: 'application/pdf', bytes: pdf }];
+  for (const file of images) assets.push({ type: file.type, bytes: Buffer.from(await file.arrayBuffer()) });
   db.exec('BEGIN');
   try {
     if (!run('UPDATE exames SET publicado = 1 WHERE id = ? AND publicado = 0', id).changes) {

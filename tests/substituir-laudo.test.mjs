@@ -220,14 +220,41 @@ test('Substituição de PDF por HTTP com banco isolado', { timeout: 60000 }, asy
     }
   });
 
-  await t.test('recusa PDF ausente, vazio, de outro tipo, falso, truncado ou duplicado', async () => {
+  function invalidPdfForms() {
     const duplicate = pdfForm();
     duplicate.append('pdf', new Blob([originalPdf], { type: 'application/pdf' }), 'outro-ficticio.pdf');
-    const invalidForms = [
+    return [
       new FormData(), pdfForm(Buffer.alloc(0)), pdfForm(correctedPdf, 'text/plain'),
       pdfForm(Buffer.from('Isto não é um PDF.')), pdfForm(correctedPdf.subarray(0, -8)), duplicate
     ];
-    for (const form of invalidForms) {
+  }
+
+  await t.test('primeira publicação recusa PDFs inválidos sem gravar a imagem nem publicar o exame', async () => {
+    for (const form of invalidPdfForms()) {
+      form.append('imagens', new Blob([image], { type: 'image/png' }), 'imagem-ficticia.png');
+      const response = await call(pending.path + '/publicar', { method: 'POST', body: form });
+      assert.equal(response.status, 400, response.text);
+      assert.equal((await call(pending.path, { cookie: clinic })).status, 404);
+      await assertIntegrity();
+    }
+  });
+
+  await t.test('erro ao salvar a imagem reverte também o PDF e a publicação', async () => {
+    database.exec(`CREATE TRIGGER falha_imagem BEFORE INSERT ON arquivos WHEN NEW.tipo = 'image/png'
+      BEGIN SELECT RAISE(FAIL, 'falha ficticia na imagem'); END;`);
+    try {
+      const form = pdfForm();
+      form.append('imagens', new Blob([image], { type: 'image/png' }), 'imagem-ficticia.png');
+      const response = await call(pending.path + '/publicar', { method: 'POST', body: form });
+      assert.equal(response.status, 500);
+      await assertIntegrity();
+    } finally {
+      database.exec('DROP TRIGGER falha_imagem');
+    }
+  });
+
+  await t.test('recusa PDF ausente, vazio, de outro tipo, falso, truncado ou duplicado', async () => {
+    for (const form of invalidPdfForms()) {
       const response = await call(action, { method: 'POST', body: form });
       assert.equal(response.status, 400, response.text);
       await assertIntegrity();
