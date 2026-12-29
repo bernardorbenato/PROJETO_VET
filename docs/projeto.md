@@ -43,9 +43,13 @@ A suíte passou de 61 para 63 testes. As duas regressões adicionais confirmam q
 2. Conferir no celular da clínica os resultados publicados e as negativas por link direto. A revisão no Chrome em quatro dimensões e os testes HTTP não substituem os aparelhos físicos.
 3. Após autorização específica, validar o piloto remoto com dados fictícios, HTTPS, cookies, persistência, backup externo e restauração. O uso profissional com dados reais segue sem homologação.
 
+### Identidade visual do login (RF01)
+
+A tela de entrada usa a [marca local opcional](../README.md#marca-local-da-animagem), com alternativa em texto. A alteração visual se limita ao acesso e às mensagens de autenticação. A avaliação da cliente está pendente. O arquivo comercial fica fora da distribuição pública.
+
 ### Evolução planejada da Animagem 2.0
 
-A próxima etapa funcional começa pela identidade visual. O plano inclui abas separadas para pets e tutores, ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
+O plano inclui abas separadas para pets e tutores, ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
 
 ## Piloto remoto com dados fictícios
 

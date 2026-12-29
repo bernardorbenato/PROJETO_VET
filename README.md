@@ -15,6 +15,12 @@ node server.mjs
 
 Abra http://127.0.0.1:4177 e encerre o servidor com **Ctrl+C**. Por padrão, o modo `demo` usa o endereço de loopback e cria `data/teste.sqlite` na primeira execução. Os cadastros persistem entre reinícios. Para escolher outra porta, defina `VET_TEST_PORT` antes de iniciar o servidor.
 
+### Marca local da Animagem
+
+A tela de entrada funciona sem o arquivo comercial. Para usar a marca em outro computador autorizado, transfira o JPEG original por um canal privado. Na raiz do clone, crie a pasta `.local/branding/` e copie o arquivo como `animagem.jpeg`, sem conversão. Execute `git check-ignore -v .local/branding/animagem.jpeg` para confirmar a exclusão pelo Git. Não inclua a marca ou capturas em commits.
+
+Reinicie o servidor após instalar, trocar ou remover o arquivo. Somente em modo `demo` com `VET_TEST_HOST` igual a `127.0.0.1` (padrão), a rota `GET /marca/animagem.jpeg` entrega a imagem local antes da autenticação. Qualquer usuário com acesso a esse servidor local pode visualizar a marca. O piloto, outros endereços e instalações sem um JPEG disponível exibem o nome Animagem em texto.
+
 ### Testes automatizados
 
 Depois de instalar as dependências, execute na mesma raiz:
@@ -24,7 +30,7 @@ node --check server.mjs
 npm test
 ```
 
-A suíte de 63 testes cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+A suíte de 66 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
 
 ### Primeiro teste manual
 

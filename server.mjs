@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePasswordHash, verifyPassword } from './scripts/piloto.mjs';
@@ -166,7 +166,7 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
     .site-header { background: var(--deep); color: #fff; }
     .header-inner { max-width: 1200px; min-height: 76px; margin: auto; padding: 12px 32px; display: flex; align-items: center; gap: 32px; }
     .brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; font-size: 17px; font-weight: 750; }
-    .brand-mark, .access-mark { display: grid; place-items: center; flex: none; color: var(--deep); background: #c4e9d9; border-radius: 12px; }
+    .brand-mark { display: grid; place-items: center; flex: none; color: var(--deep); background: #c4e9d9; border-radius: 12px; }
     .brand-mark { width: 38px; height: 38px; font-size: 25px; line-height: 1; }
     .site-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
     .site-nav a { padding: 10px 12px; border-radius: 8px; color: #d0e7df; text-decoration: none; font-size: 14px; }
@@ -238,14 +238,46 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
     [role=status] { padding: 12px 16px; border: 1px solid #a8c6bc; border-radius: 10px; background: #e4f3e9; color: #215a3c; }
     .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
     .images img { display: block; width: 100%; height: auto; max-height: 360px; object-fit: contain; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
-    .access { min-height: calc(100dvh - 76px); display: grid; align-items: center; }
-    .access-layout { display: grid; grid-template-columns: 1fr 1fr; padding: 0; overflow: hidden; margin: 0; }
-    .access-intro { padding: clamp(28px, 6vw, 72px); color: #fff; background: radial-gradient(ellipse at 100% 100%, #246e5c, transparent 75%), var(--deep); }
-    .access-intro h1 { max-width: 10ch; }
-    .access-intro p { color: #dbebe5; margin-bottom: 0; }
-    .access-mark { width: 50px; height: 50px; font-size: 33px; margin-bottom: 34px; }
-    .access-form { align-self: center; padding: clamp(24px, 5vw, 56px); }
-    .access-form button { width: 100%; }
+    .access {
+      min-height: 100dvh; max-width: 1080px; padding: 40px;
+      display: grid; align-items: center; color: #292431;
+    }
+    .access-layout {
+      display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+      margin: 0; padding: 56px 0; border: 1px solid #e6dfed; border-radius: 24px;
+      box-shadow: 0 12px 40px #4009630a;
+    }
+    .access-intro { display: grid; justify-items: center; min-width: 0; padding: 0 10%; }
+    .access-mark { display: block; width: 100%; max-width: 380px; height: auto; margin-block: 0 -8%; }
+    .access-name { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.04em; color: #400963; }
+    .access-form { min-width: 0; padding: 6px clamp(36px, 5vw, 68px); border-left: 1px solid #e6dfed; }
+    .access-form header { margin-bottom: 26px; }
+    .access-form h1 { color: #400963; font-size: clamp(1.65rem, 3vw, 2.1rem); }
+    .access-form small { display: block; color: #7129a5; font-size: .75rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 6px; }
+    .access-form p { margin: 8px 0 0; color: #61596b; font-size: .9375rem; }
+    .access-form [role=alert] { color: #92203d; font-weight: 600; margin-bottom: 16px; }
+    .access-form label { font-size: .9375rem; gap: 8px; margin-bottom: 20px; }
+    .access-form input, .access-form select {
+      background: white; border-color: #94879f; font-size: 1rem; min-height: 50px; font-weight: 400;
+    }
+    .access-form button { width: 100%; min-height: 50px; background: #7129a5; margin-top: 6px; gap: 10px; }
+    .access-form button:hover { background: #400963; }
+    .access-form :focus-visible { outline: 3px solid #7129a5; outline-offset: 3px; }
+    @media (max-width: 900px), (orientation: portrait) {
+      .access { max-width: 548px; padding: 24px; }
+      .access-layout { grid-template-columns: 100%; padding: 32px 40px 40px; gap: 28px; }
+      .access-mark { max-width: min(290px, 30dvh); margin-block: -6% -12%; }
+      .access-form { border: 0; padding: 0; }
+      .access-form header { text-align: center; }
+    }
+    @media (max-width: 540px), (max-height: 650px) and (max-width: 900px) {
+      .access { padding: 16px 12px; }
+      .access-layout { padding: 22px clamp(16px, 6vw, 28px) 26px; gap: 22px; border-radius: 18px; }
+      .access-intro { padding: 0; }
+      .access-mark { max-width: clamp(148px, 26dvh, 224px); margin-block: -10px -20px; }
+      .access-form header { margin-bottom: 18px; }
+      .access-form label { margin-bottom: 14px; gap: 6px; }
+    }
     @media (max-width: 760px) {
       .header-inner { gap: 8px 16px; padding-inline: 20px; flex-wrap: wrap; }
       .site-nav { order: 3; flex-basis: 100%; }
@@ -262,26 +294,26 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
       .exam-card { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
       .exam-copy { grid-column: 1 / -1; }
       .exam-card .button { padding-inline: 10px; font-size: .85rem; }
-      .metrics, .chart-meta, .access-layout, .exam-form, .quick-registration { grid-template-columns: 1fr; }
-      .access-mark { display: none; }
-      .access-intro h1 { max-width: none; }
+      .metrics, .chart-meta, .exam-form, .quick-registration { grid-template-columns: 1fr; }
     }
     @media (max-width: 370px) {
       .exam-card { grid-template-columns: 1fr; }
       .exam-card .button { justify-self: start; }
     }
   </style>
-  </head><body>
-    <header class="site-header"><div class="header-inner">
+  </head><body${access ? ' style="background: #f4f1f7"' : ''}>
+    ${access ? `<main class="access"><section class="access-layout">
+      <div class="access-intro">${logo
+        ? '<img class="access-mark" src="/marca/animagem.jpeg" alt="Animagem — Diagnóstico por imagem veterinário" width="1600" height="1600">'
+        : '<strong class="access-name">Animagem</strong>'}</div>
+      <div class="access-form">${body}</div>
+    </section></main>` : `<header class="site-header"><div class="header-inner">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">+</span>Portal de Exames</a>
       ${user ? `<nav class="site-nav" aria-label="Menu principal">${navigation.map(([href, label, item]) =>
         `<a href="${href}"${active === item ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
       <form class="account" method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}
     </div></header>
-    ${access ? `<main class="access"><section class="access-layout">
-      <div class="access-intro"><div class="access-mark" aria-hidden="true">+</div><h1>${esc(title)}</h1>
-      <p>Acesse os exames e laudos da sua conta.</p></div><div class="access-form">${body}</div>
-    </section></main>` : `<main><div class="page-heading"><h1>${esc(title)}</h1>${action}</div>${body}</main>`}
+    <main><div class="page-heading"><h1>${esc(title)}</h1>${action}</div>${body}</main>`}
   </body></html>`;
 }
 
@@ -905,9 +937,36 @@ try {
   throw failure;
 }
 
+// Only the local demo may display the private artwork. Keep a single snapshot
+// so the login and its image request agree even if the file becomes unavailable.
+function localLogo() {
+  if (pilot || host !== '127.0.0.1') return null;
+  try {
+    const path = fileURLToPath(new URL('./.local/branding/animagem.jpeg', import.meta.url));
+    if (realpathSync(path) !== path) return null;
+    const bytes = readFileSync(path);
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff &&
+        bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9) return bytes;
+  } catch {
+    // Branding is optional in a clean checkout.
+  }
+  return null;
+}
+
+function loginPage(message = '') {
+  return page('Entrar', `<header><small>${pilot ? 'Piloto' : 'Ambiente de teste'}</small>
+    <h1>Portal de Exames</h1><p>Use somente dados fictícios.</p></header>
+    ${message ? `<p role="alert">${esc(message)}</p>` : ''}
+    <form method="post" action="/entrar"><label>Conta<select name="conta">
+    ${[...accounts].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
+    </select></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
+    <button>Entrar <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button></form>`, null, { access: true });
+}
+
 const host = pilot ? '0.0.0.0' : process.env.VET_TEST_HOST || '127.0.0.1';
 const port = Number(pilot ? process.env.PORT || 10000 : process.env.VET_TEST_PORT || 4177);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Porta inválida.');
+const logo = localLogo();
 createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store');
@@ -920,6 +979,9 @@ createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://local');
     const path = url.pathname;
+    if (req.method === 'GET' && path === '/marca/animagem.jpeg') {
+      return logo ? send(res, 200, logo, 'image/jpeg') : send(res, 404, '');
+    }
     if (req.method === 'POST' && (pilot
       ? req.headers.origin !== publicOrigin
       : req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
@@ -938,10 +1000,7 @@ createServer(async (req, res) => {
     }
     if (!user) {
       if (path !== '/' || req.method !== 'GET') throw error('Entre para acessar esta página.', 401);
-      return send(res, 200, page(pilot ? 'Entrar no piloto' : 'Entrar no ambiente de teste', `<p class="muted">Use somente dados fictícios.</p>
-        <form method="post" action="/entrar"><label>Conta<select name="conta">
-        ${[...accounts].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
-        </select></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label><button>Entrar</button></form>`, null, { access: true }));
+      return send(res, 200, loginPage());
     }
     if (path === '/sair' && req.method === 'POST') {
       sessions.delete(token);
@@ -1038,6 +1097,9 @@ createServer(async (req, res) => {
     }
     throw error('Página não encontrada.', 404);
   } catch (failure) {
+    if (req.method === 'POST' && req.url === '/entrar' && [401, 429].includes(failure.status)) {
+      return send(res, failure.status, loginPage(failure.message));
+    }
     if (!failure.status) console.error(failure);
     send(res, failure.status || 500, page('Não foi possível concluir', `<p>${esc(failure.status ? failure.message : 'Erro interno.')}</p><a href="/">Voltar aos exames</a>`, user));
   }
