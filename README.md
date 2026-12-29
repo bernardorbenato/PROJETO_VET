@@ -1,24 +1,43 @@
 # Portal de Exames · ambiente de teste
 
-Runtime validado: **Node.js 26.14.0** e npm. Na pasta `portal-vet-teste`, execute `npm ci` para instalar as versões registradas no lockfile. Depois execute `node server.mjs` e abra http://127.0.0.1:4177. Sem configuração, o modo é **demo**, exclusivo do computador/rede privada. Ctrl+C encerra o servidor. Os cadastros de demonstração continuam em `data/teste.sqlite`.
+## Execução local
 
-A senha de todas as contas de demonstração é `teste-vet-2027`. Use somente dados e arquivos fictícios. Para testar o primeiro laudo, use `amostras/laudo-ficticio.pdf` e, se quiser testar ampliação, uma imagem fictícia JPG, PNG ou WebP.
+O portal permite cadastrar tutores e animais, registrar exames, publicar laudos e acompanhar o fechamento financeiro por clínica. Use somente dados e arquivos fictícios. Consulte o [estado do projeto e as pendências de homologação](docs/projeto.md#estado-atual).
+
+O campo `engines.node` do [package.json](package.json) declara `>=25`. O ambiente validado localmente usa Node.js 26.15.1 e npm 11.21.3. O piloto especifica Node.js 26.14.0.
+
+Abra um terminal na raiz do clone, onde ficam `package.json` e `server.mjs`. Em uma instalação nova, execute os comandos abaixo em um terminal sem variáveis de produção ou do piloto.
+
+```sh
+npm ci
+node server.mjs
+```
+
+Abra http://127.0.0.1:4177 e encerre o servidor com **Ctrl+C**. Por padrão, o modo `demo` usa o endereço de loopback e cria `data/teste.sqlite` na primeira execução. Os cadastros persistem entre reinícios. Para escolher outra porta, defina `VET_TEST_PORT` antes de iniciar o servidor.
+
+### Testes automatizados
+
+Depois de instalar as dependências, execute na mesma raiz:
+
+```sh
+node --check server.mjs
+npm test
+```
+
+A suíte de 63 testes cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+
+### Primeiro teste manual
+
+A senha comum das contas locais está definida no trecho de demonstração da função `authenticate` em [server.mjs](server.mjs). Para o primeiro laudo, use [o PDF fictício](amostras/laudo-ficticio.pdf) e, se desejar, uma imagem fictícia JPG, PNG ou WebP.
 
 1. Entre como Veterinária. Crie um ultrassom fictício para Ekovet e publique o PDF.
 2. Saia e entre como Ekovet. Abra o exame e o PDF.
 3. Entre como Outra clínica e tente abrir o mesmo endereço de exame e de arquivo. Ambos devem retornar 404.
 4. Volte à conta Veterinária, abra o histórico do animal e registre outro exame usando o cadastro existente.
 
-Para testar com um iPad ou celular na mesma rede privada, execute `$env:VET_TEST_HOST = '0.0.0.0'; node server.mjs` no PowerShell e abra `http://IP-DO-PC:4177` no outro aparelho. O servidor usa HTTP e credenciais de demonstração. Use apenas em rede privada e com dados fictícios. Depois, encerre o servidor e execute `Remove-Item Env:VET_TEST_HOST` para voltar ao modo local.
-
-Este marco cobre cadastro rápido, pedidos, publicação, substituição e consulta de laudos e imagens, histórico, isolamento por conta e consulta financeira mensal com baixa de exames selecionados e correção individual de recebimentos e exportação do fechamento mensal em PDF pela veterinária. WhatsApp e as demais funções financeiras ficam para as próximas etapas.
-
-
 ## Prontuário e tutores
 
 Em **Tutores**, cadastre ou busque pelo nome ou telefone. Abra a ficha para ver os animais e os exames de cada um. Use **Registrar exame** para aproveitar o tutor, ou abra a ficha do animal e use **Registrar outro exame**. Na lista de exames, **Abrir prontuário** mostra o motivo e os exames anteriores disponíveis para a conta. Abra a página do PDF pelo botão **Abrir laudo**.
-
-Se a porta 4177 estiver em uso por outra instância, feche-a ou defina VET_TEST_PORT para 4179 antes de iniciar.
 
 ## Veterinário solicitante do exame
 
@@ -30,13 +49,17 @@ O servidor remove espaços das pontas, normaliza os acentos e aceita até **100 
 
 O prontuário e a página do laudo mostram o nome para as contas que já podem consultar o exame; os controles de edição ficam exclusivos da veterinária responsável. A exportação financeira usa esse mesmo campo e mostra **Não cadastrado** quando ele está vazio. Após uma edição, gere outro relatório para obter o nome atualizado; PDFs baixados anteriormente mantêm seu conteúdo.
 
-## Correção de PDF publicado
+## Publicação e substituição de PDFs (A03)
 
 Na conta **Veterinária**, abra o prontuário, use **Abrir laudo**, selecione o **PDF corrigido** na seção **Substituir PDF** e confirme. A clínica autorizada abre o PDF corrigido pelo mesmo prontuário e pelo mesmo endereço do arquivo, ao reabri-lo. O exame mantém seus dados, posição na lista e histórico. As imagens anexadas continuam com o mesmo conteúdo e os mesmos links; somente o PDF é trocado. A versão anterior do PDF não fica disponível.
 
-O servidor recebe o envio completo antes de validar o tipo, a assinatura inicial e o marcador final do PDF. Essa verificação rejeita arquivos vazios, de outro tipo e PDFs sem o início ou o final esperado; não equivale à validação de toda a estrutura interna de um PDF. O limite continua sendo 25 MB por envio. Falha de validação, upload interrompido antes da gravação ou erro na transação preservam o PDF anterior. Se o envio já foi gravado e apenas a resposta se perder, reabra o laudo para conferir o resultado antes de tentar novamente.
+Antes da A03, a primeira publicação aceitava arquivos truncados que a substituição recusava. Agora os dois fluxos usam `validatedPdfBytes(form)`. O servidor exige um único arquivo não vazio com tipo `application/pdf`, cabeçalho de versão reconhecido e marcador final `%%EOF`. Recusa arquivos ausentes, vazios, duplicados, com tipo incorreto ou sem os marcadores esperados. Esses critérios não verificam a estrutura interna completa do PDF nem a autenticidade de assinaturas digitais.
 
-Para executar os testes locais, use `node --test tests/substituir-laudo.test.mjs`. Eles iniciam uma cópia temporária do servidor com banco e arquivos fictícios, sem usar `data/teste.sqlite` do projeto. As verificações cobrem troca dos bytes por HTTP, histórico e imagens, envio inválido e interrompido, falha de gravação, permissões e HTTP 404 por links diretos de outra clínica.
+O limite exibido como **25 MB** corresponde a **26.214.400 bytes (25 MiB)** para o corpo inteiro da requisição de upload, incluindo campos, delimitadores, PDF e imagens. Acima do limite, o servidor responde com HTTP 413.
+
+Se a validação ou a gravação inicial falhar, o exame continua pendente e a transação reverte eventuais gravações parciais. Uma falha na substituição preserva o PDF anterior e os anexos. Se a conexão cair depois da gravação, reabra o laudo para conferir o resultado antes de tentar novamente.
+
+Para executar os testes locais, use `node --test tests/substituir-laudo.test.mjs`. Eles iniciam uma cópia temporária do servidor com banco e arquivos fictícios, sem usar `data/teste.sqlite` do projeto. As verificações cobrem rejeição de PDFs inválidos na primeira publicação, reversão em caso de falha ao salvar uma imagem, troca dos bytes por HTTP, histórico e imagens, envio inválido e interrompido, falha de gravação, permissões e HTTP 404 por links diretos de outra clínica.
 
 **Teste no iPad: pendente.** Validar seleção do PDF, envio, reabertura do laudo corrigido e recuperação após perda de conexão. A validação no celular da clínica também permanece pendente.
 
@@ -78,7 +101,9 @@ Os testes com `node --test` incluem migração, permissões, totais, rollback, r
 
 ## Validação pela interface
 
-No celular de desenvolvimento, o responsável pelo teste confirmou preencher, salvar, reabrir e limpar o nome de um exame existente, além de abrir a exportação financeira por clínica e mês. O cadastro de um novo pedido e o atendimento direto ao tutor nesse aparelho ainda precisam de validação manual; os dois caminhos passaram nos testes HTTP. No computador, a página de acesso foi aberta, mas a ferramenta interrompeu a automação por não conseguir confirmar a URL atual no Windows; o fluxo completo pela interface continua pendente. A inspeção visual do PDF foi concluída separadamente. O iPad e o celular da clínica continuam pendências do piloto.
+Na revisão de 13/12/2026, o Chrome simulou 390 × 844, 820 × 1180, 1180 × 820 e 1366 × 768. Foram verificados login, navegação, formulários, histórico, prontuário, seleção de anexos, tabela financeira e download do PDF. No celular simulado, a tabela tem rolagem horizontal interna. O ensaio por HTTP cobriu as gravações e a separação de acesso entre perfis.
+
+No celular de desenvolvimento, o responsável já confirmou a edição e a limpeza do nome do solicitante em exame existente e a abertura do PDF financeiro. Faltam o cadastro de novo pedido e o atendimento direto nesse aparelho, além da homologação de ponta a ponta pela veterinária no iPad e pela clínica no celular.
 
 ## Piloto remoto restrito (preparado localmente)
 
