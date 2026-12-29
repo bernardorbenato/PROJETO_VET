@@ -30,7 +30,7 @@ node --check server.mjs
 npm test
 ```
 
-A suíte de 66 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+A suíte de 78 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
 
 ### Primeiro teste manual
 
@@ -41,9 +41,20 @@ A senha comum das contas locais está definida no trecho de demonstração da fu
 3. Entre como Outra clínica e tente abrir o mesmo endereço de exame e de arquivo. Ambos devem retornar 404.
 4. Volte à conta Veterinária, abra o histórico do animal e registre outro exame usando o cadastro existente.
 
-## Prontuário e tutores
+## Pets, tutores e prontuários
 
-Em **Tutores**, cadastre ou busque pelo nome ou telefone. Abra a ficha para ver os animais e os exames de cada um. Use **Registrar exame** para aproveitar o tutor, ou abra a ficha do animal e use **Registrar outro exame**. Na lista de exames, **Abrir prontuário** mostra o motivo e os exames anteriores disponíveis para a conta. Abra a página do PDF pelo botão **Abrir laudo**.
+Somente a conta **Veterinária** administra pets e tutores. As clínicas e os profissionais autônomos continuam consultando os próprios exames publicados e seus arquivos.
+
+1. Em **Tutores**, busque por nome ou telefone. Se o responsável ainda não estiver cadastrado, informe o nome e o telefone fictício e use **Cadastrar tutor**.
+2. Abra a ficha do responsável e use **Adicionar pet**. Basta informar o nome do animal. Outra opção é abrir **Pets → Novo pet** e selecionar o tutor. O cadastro abre a ficha do pet sem criar um exame.
+3. Em **Pets**, abra a ficha para consultar o histórico ou use **Registrar exame**. Para pets com nomes iguais, confira o número do cadastro e o tutor antes de salvar o pedido.
+4. Em **Exames → Novo exame**, o cadastro rápido continua disponível. Na ficha do tutor, **Registrar exame** permite escolher um dos seus pets ou cadastrar outro no mesmo pedido.
+
+No painel de exames, use **Abrir prontuário** para conferir o motivo e os exames anteriores autorizados. Use **Abrir laudo** para consultar o PDF.
+
+O formulário de novo pet protege contra reenvios na mesma sessão. Para cadastrar outro pet com o mesmo nome, abra um novo formulário. Se o formulário expirar, confira a lista de pets antes de tentar novamente.
+
+Execute `node --test tests/pets-tutores.test.mjs` para verificar cadastros independentes, históricos, homônimos, reenvios, permissões, falhas de gravação e reinício com dados fictícios.
 
 ## Veterinário solicitante do exame
 

@@ -143,7 +143,7 @@ async function saveRequestingVet(req, res, id) {
 
 function page(title, body, user, { access = false, active = '', action = '' } = {}) {
   const navigation = user === 'admin'
-    ? [['/', 'Exames', 'exams'], ['/tutores', 'Tutores', 'tutors'], ['/financeiro', 'Financeiro', 'finance']]
+    ? [['/', 'Exames', 'exams'], ['/animais', 'Pets', 'pets'], ['/tutores', 'Tutores', 'tutors'], ['/financeiro', 'Financeiro', 'finance']]
     : [['/', 'Exames', 'exams']];
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -200,6 +200,22 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
     button:disabled { background: #e7eeea; color: #4d645e; cursor: default; }
     .button-secondary, .finance-filter button[formaction] { color: var(--brand); background: #fff; border-color: #a8c6bc; }
     .button-secondary:hover, .finance-filter button[formaction]:hover { color: var(--deep); background: #e7f3ed; }
+    .pet-card, .pet-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .pet-card { justify-content: space-between; margin: 12px 0; overflow-wrap: anywhere; }
+    .tutor-row, .exam-form .full-width { overflow-wrap: anywhere; }
+    .pet-card h2 { margin-bottom: 5px; }
+    .pet-card p { margin: 4px 0 0; }
+    .pet-id { color: var(--muted); font-size: .86rem; font-weight: 500; }
+    .pet-form { max-width: 640px; overflow-wrap: anywhere; }
+    .pet-form select, .exam-form select { max-width: 100%; }
+    .pet-form label, .exam-form label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .form-error { color: #92203d; font-weight: 600; }
+    @media (max-width: 540px) {
+      .pet-actions { gap: 8px; width: 100%; }
+      .pet-actions .button { flex: 1 1 auto; padding-inline: 10px; font-size: .9rem; }
+      .site-nav.admin-nav { gap: 0; }
+      .site-nav.admin-nav a { padding-inline: 8px; }
+    }
     .exam-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px; margin: 10px 0; }
     .exam-copy { min-width: 0; overflow-wrap: anywhere; }
     .exam-name { display: block; font-size: 1.12rem; }
@@ -309,7 +325,7 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
       <div class="access-form">${body}</div>
     </section></main>` : `<header class="site-header"><div class="header-inner">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">+</span>Portal de Exames</a>
-      ${user ? `<nav class="site-nav" aria-label="Menu principal">${navigation.map(([href, label, item]) =>
+      ${user ? `<nav class="site-nav${user === 'admin' ? ' admin-nav' : ''}" aria-label="Menu principal">${navigation.map(([href, label, item]) =>
         `<a href="${href}"${active === item ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
       <form class="account" method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}
     </div></header>
@@ -686,23 +702,165 @@ function examGroup(title, exams, empty) {
     ${exams.map(examCard).join('') || `<article class="empty">${empty}</article>`}`;
 }
 
-function newExam(animalId, tutorId) {
-  const tutor = get('SELECT * FROM tutores WHERE id = ?', tutorId);
+function field(form, key, max, label) {
+  const values = form.getAll(key);
+  if (values.length > 1 || values.some(value => typeof value !== 'string')) {
+    throw error(`Envie apenas um valor para ${label}.`);
+  }
+  const value = (values[0] ?? '').trim();
+  if (value.length > max) throw error(`${label}: use até ${max} caracteres.`);
+  return value;
+}
+
+function idValue(value) {
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw error('Identificador inválido.');
+  }
+  return Number(value);
+}
+
+function optionalId(params, key) {
+  if (!params.has(key)) return null;
+  const values = params.getAll(key);
+  if (values.length !== 1 || typeof values[0] !== 'string') throw error('Envie apenas um identificador.');
+  return idValue(values[0]);
+}
+
+function findTutor(id) {
+  const tutor = get('SELECT * FROM tutores WHERE id = ?', id);
+  if (!tutor) throw error('Tutor não encontrado.', 404);
+  return tutor;
+}
+
+function findPet(id, tutorId = null) {
+  const pet = get('SELECT * FROM animais WHERE id = ?', id);
+  if (!pet) throw error('Pet não encontrado.', 404);
+  if (tutorId !== null && pet.tutor_id !== tutorId) throw error('O pet não pertence ao tutor selecionado.');
+  return pet;
+}
+
+function insertPet(name, tutorId) {
+  const result = run(`INSERT INTO animais (nome, tutor, telefone, tutor_id)
+    SELECT ?, nome, telefone, id FROM tutores WHERE id = ?`, name, tutorId);
+  if (!result.changes) throw error('Tutor não encontrado.', 404);
+  return result.lastInsertRowid;
+}
+
+function petLabel(pet) {
+  return `${esc(pet.nome)} · #${pet.id}`;
+}
+
+function petList() {
+  const pets = all(`SELECT a.id, a.nome, t.id AS tutor_id, t.nome AS responsavel
+    FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id`);
+  const collator = new Intl.Collator('pt-BR', { sensitivity: 'accent' });
+  pets.sort((a, b) => collator.compare(a.nome, b.nome) || a.id - b.id);
+  if (!pets.length) return `<article class="empty"><h2>Nenhum pet cadastrado</h2>
+    <p>Escolha um tutor e cadastre o primeiro pet sem precisar registrar um exame.</p>
+    </article>`;
+  return pets.map(pet => `<article class="pet-card">
+    <div><h2><a href="/animais/${pet.id}">${esc(pet.nome)}</a> <span class="pet-id">#${pet.id}</span></h2>
+    <div class="muted">Tutor · ${pet.tutor_id
+      ? `<a href="/tutores/${pet.tutor_id}">${esc(pet.responsavel)}</a>` : 'Vínculo não encontrado'}</div></div>
+    <div class="pet-actions"><a class="button button-secondary" href="/animais/${pet.id}">Abrir ficha</a>
+    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></div></article>`).join('');
+}
+
+function petDetail(pet) {
+  const tutor = get('SELECT * FROM tutores WHERE id = ?', pet.tutor_id);
+  return `<p><a href="/animais">Voltar aos pets</a></p>
+    <section class="pet-card"><div><strong>Cadastro #${pet.id}</strong>
+    <p>Tutor · ${tutor ? `<a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a>` : 'Vínculo não encontrado'}</p></div>
+    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></section>
+    <h2 class="section-heading">Histórico de exames</h2>
+    ${animalHistory(pet.id).map(examCard).join('') || '<article class="empty">Nenhum exame registrado.</article>'}`;
+}
+
+// Keep a bounded set of issued forms per session. Expired keys cannot create pets.
+function newPetForm(session, tutor) {
+  const tutors = tutor ? [] : all('SELECT * FROM tutores ORDER BY nome, id');
+  if (!tutor && !tutors.length) return `<section class="empty"><h2>Nenhum tutor cadastrado</h2>
+    <p>Cadastre o responsável e use “Adicionar pet” na ficha dele.</p>
+    <div class="pet-actions"><a class="button" href="/tutores#novo-tutor">Cadastrar tutor</a>
+    <a href="/animais">Voltar aos pets</a></div></section>`;
+  const key = randomUUID();
+  const forms = session.petForms ??= new Map();
+  if (forms.size >= 64) forms.delete(forms.keys().next().value);
+  forms.set(key, { tutorId: tutor?.id });
+  return petForm(key, tutor, tutors);
+}
+
+function petForm(key, tutor, tutors, name = '', selected = '', message = '') {
+  return `<section class="pet-form">
+    ${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    <form method="post" action="/animais">
+    <input type="hidden" name="operacao" value="${key}">
+    ${tutor ? `<p>Tutor responsável · <strong>${esc(tutor.nome)}</strong> · #${tutor.id}</p>
+      <input type="hidden" name="tutor_id" value="${tutor.id}">`
+    : `<label>Tutor responsável<select name="tutor_id" required>
+      <option value="">Selecione um tutor</option>${tutors.map(t =>
+        `<option value="${t.id}"${String(t.id) === selected ? ' selected' : ''}>#${t.id} · ${esc(t.nome)} · ${esc(t.telefone)}</option>`).join('')}
+      </select></label><p><a href="/tutores#novo-tutor">Cadastrar novo tutor</a></p>`}
+    <label>Nome do pet<input name="nome" required maxlength="100" value="${esc(name)}"></label>
+    <div class="pet-actions"><button>Salvar pet</button>
+    <a href="${tutor ? '/tutores/' + tutor.id : '/animais'}">Cancelar</a></div></form>
+    <script>const petForm = document.querySelector('.pet-form form');
+      petForm.addEventListener('submit', () => { petForm.querySelector('button').disabled = true; });
+      window.addEventListener('pageshow', () => { petForm.querySelector('button').disabled = false; });
+    </script></section>`;
+}
+
+async function createPet(req, res, session, user) {
+  const form = await formData(req);
+  const key = field(form, 'operacao', 36, 'operação');
+  const operation = session.petForms?.get(key);
+  if (!operation) throw error('Formulário expirado. Abra um novo cadastro de pet.', 409);
+  const tutor = operation.tutorId ? findTutor(operation.tutorId) : null;
+  try {
+    if ([...form.keys()].some(k => !['nome', 'tutor_id', 'operacao'].includes(k))) {
+      throw error('Envie somente o nome do pet e o tutor selecionado.');
+    }
+    const name = field(form, 'nome', 100, 'Nome do pet');
+    if (!name) throw error('Informe o nome do pet.');
+    const id = optionalId(form, 'tutor_id');
+    if (!id) throw error('Selecione o tutor responsável.');
+    if (tutor && tutor.id !== id) throw error('Confira o tutor da ficha.');
+    if (operation.petId) {
+      if (operation.owner !== id || operation.name !== name) throw error('Cadastro já enviado. Abra um novo formulário.', 409);
+      return redirect(res, '/animais/' + operation.petId);
+    }
+    const petId = insertPet(name, id);
+    Object.assign(operation, { petId, owner: id, name });
+    return redirect(res, '/animais/' + petId);
+  } catch (failure) {
+    if (![400, 404].includes(failure.status) || operation.petId) throw failure;
+    const tutors = tutor ? [] : all('SELECT * FROM tutores ORDER BY nome, id');
+    return send(res, failure.status, page('Novo pet', petForm(key, tutor, tutors,
+      input(form, 'nome', 100), input(form, 'tutor_id', 16), failure.message), user, { active: 'pets' }));
+  }
+}
+
+function newExam(animalId, tutorId, form = new URLSearchParams(), message = '') {
+  const tutor = tutorId ? findTutor(tutorId) : null;
+  if (animalId) findPet(animalId, tutorId);
   const animals = tutor ? all('SELECT * FROM animais WHERE tutor_id = ? ORDER BY nome, id', tutor.id) : all('SELECT * FROM animais ORDER BY nome, id');
   const options = animals.map(a =>
-    `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
+    `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>#${a.id} · ${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
   const requesters = [...accounts].filter(([id]) => id !== 'admin').map(([id, label]) =>
-    `<option value="${id}">${esc(label)}</option>`).join('');
-  return `<section><form class="exam-form" method="post" action="/exames">
+    `<option value="${id}"${form.get('solicitante') === id ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return `<section>${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    <form class="exam-form" method="post" action="/exames">
+    ${tutor ? `<input type="hidden" name="tutor_id" value="${tutor.id}"><strong class="full-width">Tutor · ${esc(tutor.nome)} · #${tutor.id}</strong>` : ''}
     <label class="full-width">Animal cadastrado<select name="animal"><option value="">Fazer cadastro rápido</option>${options}</select></label>
     <fieldset class="full-width" id="cadastro"><legend>Cadastro rápido</legend><div class="quick-registration">
-    <label>Nome do animal<input name="nome" maxlength="100"></label>
-    <label>Nome do tutor<input name="tutor" maxlength="100" value="${esc(tutor?.nome ?? '')}" ${tutor ? 'readonly' : ''}></label>
-    <label>Telefone fictício<input name="telefone" inputmode="tel" maxlength="30" value="${esc(tutor?.telefone ?? '')}" ${tutor ? 'readonly' : ''}></label></div></fieldset>
-    <label>Tipo de exame<select name="tipo"><option>Ultrassom</option><option>Raio-X</option></select></label>
+    <label>Nome do animal<input name="nome" maxlength="100" value="${esc(input(form, 'nome', 100))}"></label>
+    ${tutor ? '' : `<label>Nome do tutor<input name="tutor" maxlength="100" value="${esc(input(form, 'tutor', 100))}"></label>
+    <label>Telefone fictício<input name="telefone" inputmode="tel" maxlength="30" value="${esc(input(form, 'telefone', 30))}"></label>`}
+    </div></fieldset>
+    <label>Tipo de exame<select name="tipo"><option>Ultrassom</option><option${form.get('tipo') === 'Raio-X' ? ' selected' : ''}>Raio-X</option></select></label>
     <label>Conta solicitante<select name="solicitante"><option value="">Tutor direto</option>${requesters}</select></label>
-    <label class="full-width">Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100"></label>
-    <label class="full-width">Motivo do pedido<textarea name="motivo" maxlength="1000" required></textarea></label>
+    <label class="full-width">Nome do veterinário solicitante (opcional)<input name="veterinario_solicitante" maxlength="100" value="${esc(input(form, 'veterinario_solicitante', 100))}"></label>
+    <label class="full-width">Motivo do pedido<textarea name="motivo" maxlength="1000" required>${esc(input(form, 'motivo', 1000))}</textarea></label>
     <button>Salvar pedido</button>
     </form></section>
     <script>
@@ -717,35 +875,48 @@ function newExam(animalId, tutorId) {
     </script>`;
 }
 
-async function createExam(req, res) {
+async function createExam(req, res, user) {
   const form = await formData(req);
-  const type = input(form, 'tipo', 30);
-  const reason = input(form, 'motivo', 1000);
-  const requester = input(form, 'solicitante', 30);
-  const veterinarian = requestingVet(form);
-  const selected = input(form, 'animal', 20);
-  const name = input(form, 'nome', 100);
-  const owner = input(form, 'tutor', 100);
-  const phone = input(form, 'telefone', 30);
-  if (!['Ultrassom', 'Raio-X'].includes(type) || !reason ||
-      (requester && (!accounts.has(requester) || requester === 'admin'))) throw error('Confira os dados do exame.');
-  if (selected ? !get('SELECT id FROM animais WHERE id = ?', selected) : !name || !owner || !phone) {
-    throw error('Selecione um animal ou preencha o cadastro rápido.');
-  }
-  db.exec('BEGIN');
+  const tutorId = optionalId(form, 'tutor_id');
+  const quick = form.getAll('animal').length === 1 && form.get('animal') === '';
+  const selected = quick ? null : optionalId(form, 'animal');
+  if (tutorId) findTutor(tutorId);
+  if (selected) findPet(selected, tutorId);
+  if (form.has('animal_id')) throw error('Use um único identificador de animal.');
   let exam;
   try {
-    let animal = selected;
-    if (!animal) {
-      run('INSERT OR IGNORE INTO tutores (nome, telefone) VALUES (?, ?)', owner, phone);
-      const tutor = get('SELECT id FROM tutores WHERE nome = ? AND telefone = ?', owner, phone);
-      animal = run('INSERT INTO animais (nome, tutor, telefone, tutor_id) VALUES (?, ?, ?, ?)', name, owner, phone, tutor.id).lastInsertRowid;
+    const type = field(form, 'tipo', 30, 'Tipo de exame');
+    const reason = field(form, 'motivo', 1000, 'Motivo do pedido');
+    const requester = field(form, 'solicitante', 30, 'Conta solicitante');
+    const veterinarian = requestingVet(form);
+    const name = field(form, 'nome', 100, 'Nome do animal');
+    const owner = field(form, 'tutor', 100, 'Nome do tutor');
+    const phone = field(form, 'telefone', 30, 'Telefone');
+    if (!['Ultrassom', 'Raio-X'].includes(type) || !reason ||
+        (requester && (!accounts.has(requester) || requester === 'admin'))) throw error('Confira os dados do exame.');
+    if ((selected && name) || ((selected || tutorId) && (owner || phone))) throw error('Não combine cadastros existentes e dados de outro cadastro.');
+    if (!selected && (!name || (!tutorId && (!owner || !phone)))) throw error('Selecione um animal ou preencha o cadastro rápido.');
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      let animal = selected;
+      if (!animal) {
+        let ownerId = tutorId;
+        if (!ownerId) {
+          run('INSERT OR IGNORE INTO tutores (nome, telefone) VALUES (?, ?)', owner, phone);
+          ownerId = get('SELECT id FROM tutores WHERE nome = ? AND telefone = ?', owner, phone).id;
+        }
+        animal = insertPet(name, ownerId);
+      }
+      exam = run('INSERT INTO exames (animal, tipo, motivo, solicitante, veterinario_solicitante) VALUES (?, ?, ?, ?, ?)', animal, type, reason, requester, veterinarian);
+      db.exec('COMMIT');
+    } catch (failure) {
+      db.exec('ROLLBACK');
+      throw failure;
     }
-    exam = run('INSERT INTO exames (animal, tipo, motivo, solicitante, veterinario_solicitante) VALUES (?, ?, ?, ?, ?)', animal, type, reason, requester, veterinarian);
-    db.exec('COMMIT');
   } catch (failure) {
-    db.exec('ROLLBACK');
-    throw failure;
+    if (failure.status !== 400) throw failure;
+    return send(res, 400, page('Novo exame', newExam(selected, tutorId, form, failure.message), user));
   }
   redirect(res, '/exames/' + exam.lastInsertRowid);
 }
@@ -776,26 +947,28 @@ function chart(exam, user) {
     ${previous.map(item => examCard(item)).join('') || '<p>Nenhum exame anterior disponível.</p>'}`;
 }
 
-function tutorList(params) {
+function tutorList(params, form = new URLSearchParams(), message = '') {
   const query = input(params, 'busca', 100).toLowerCase();
   const tutors = all('SELECT * FROM tutores ORDER BY nome, id').filter(tutor =>
     tutor.nome.toLowerCase().includes(query) || tutor.telefone.includes(query));
   return `<section><form action="/tutores"><label>Buscar por nome ou telefone
     <input name="busca" value="${esc(query)}"></label><button>Buscar</button></form></section>
-    <section><h2>Novo tutor</h2><form method="post" action="/tutores">
-    <label>Nome<input name="nome" maxlength="100" required></label>
-    <label>Telefone fictício<input name="telefone" type="tel" maxlength="30" required></label>
+    <section id="novo-tutor"><h2>Novo tutor</h2>${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}<form method="post" action="/tutores">
+    <label>Nome<input name="nome" maxlength="100" value="${esc(input(form, 'nome', 100))}" required></label>
+    <label>Telefone fictício<input name="telefone" type="tel" maxlength="30" value="${esc(input(form, 'telefone', 30))}" required></label>
     <button>Cadastrar tutor</button></form></section>
-    ${tutors.map(tutor => `<article><a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a> · ${esc(tutor.telefone)}</article>`).join('') || '<p>Nenhum tutor encontrado.</p>'}`;
+    ${tutors.map(tutor => `<article class="tutor-row"><a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a> · ${esc(tutor.telefone)}</article>`).join('') || '<p>Nenhum tutor encontrado.</p>'}`;
 }
 
 function tutorDetail(tutor) {
   const animals = all('SELECT * FROM animais WHERE tutor_id = ? ORDER BY nome, id', tutor.id);
   return `<p><a href="/tutores">Voltar aos tutores</a></p>
     <p>Telefone · ${esc(tutor.telefone)}</p>
-    <a class="button" href="/novo?tutor=${tutor.id}">Registrar exame</a>
-    <h2>Animais do tutor</h2>${animals.map(animal => `<section>
-    <h3><a href="/animais/${animal.id}">${esc(animal.nome)}</a></h3>
+    <div class="pet-actions"><a class="button" href="/animais/novo?tutor=${tutor.id}">Adicionar pet</a>
+    <a class="button button-secondary" href="/novo?tutor=${tutor.id}">Registrar exame</a></div>
+    <h2 class="section-heading">Animais do tutor</h2>${animals.map(animal => `<section>
+    <div class="pet-card"><h3><a href="/animais/${animal.id}">${petLabel(animal)}</a></h3>
+    <a class="button button-secondary" href="/novo?animal=${animal.id}&amp;tutor=${tutor.id}">Registrar exame</a></div>
     ${animalHistory(animal.id).map(examCard).join('') || '<p>Nenhum exame registrado.</p>'}</section>`).join('') || '<p>Nenhum animal cadastrado.</p>'}`;
 }
 
@@ -1033,9 +1206,14 @@ createServer(async (req, res) => {
       throw error('Página não encontrada.', 404);
     }
     if (path === '/novo' && req.method === 'GET' && user === 'admin') {
-      return send(res, 200, page('Novo exame', newExam(Number(url.searchParams.get('animal')), Number(url.searchParams.get('tutor'))), user));
+      const params = url.searchParams;
+      if (params.has('tutor_id') || params.has('animal_id')) throw error('Use os parâmetros tutor e animal no endereço.');
+      return send(res, 200, page('Novo exame', newExam(optionalId(params, 'animal'), optionalId(params, 'tutor')), user));
     }
-    if (path === '/exames' && req.method === 'POST' && user === 'admin') return await createExam(req, res);
+    if (path === '/exames' && req.method === 'POST' && user === 'admin') {
+      if (url.search) throw error('Envie os dados do exame somente pelo formulário.');
+      return await createExam(req, res, user);
+    }
     const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa|\/veterinario-solicitante)?$/);
     if (examPath) {
       const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
@@ -1067,9 +1245,15 @@ createServer(async (req, res) => {
     const tutorPath = path.match(/^\/tutores\/(\d+)$/);
     if (user === 'admin' && path === '/tutores' && req.method === 'POST') {
       const form = await formData(req);
-      const name = input(form, 'nome', 100);
-      const phone = input(form, 'telefone', 30);
-      if (!name || !phone) throw error('Informe nome e telefone.');
+      let name, phone;
+      try {
+        name = field(form, 'nome', 100, 'Nome do tutor');
+        phone = field(form, 'telefone', 30, 'Telefone');
+        if (!name || !phone) throw error('Informe nome e telefone.');
+      } catch (failure) {
+        if (failure.status !== 400) throw failure;
+        return send(res, 400, page('Tutores', tutorList(url.searchParams, form, failure.message), user, { active: 'tutors' }));
+      }
       run('INSERT OR IGNORE INTO tutores (nome, telefone) VALUES (?, ?)', name, phone);
       return redirect(res, '/tutores/' + get('SELECT id FROM tutores WHERE nome = ? AND telefone = ?', name, phone).id);
     }
@@ -1077,17 +1261,27 @@ createServer(async (req, res) => {
       return send(res, 200, page('Tutores', tutorList(url.searchParams), user, { active: 'tutors' }));
     }
     if (user === 'admin' && tutorPath && req.method === 'GET') {
-      const tutor = get('SELECT * FROM tutores WHERE id = ?', tutorPath[1]);
-      if (!tutor) throw error('Tutor não encontrado.', 404);
-      return send(res, 200, page(tutor.nome, tutorDetail(tutor), user));
+      const tutor = findTutor(idValue(tutorPath[1]));
+      return send(res, 200, page(tutor.nome, tutorDetail(tutor), user, { active: 'tutors' }));
+    }
+    if (user === 'admin' && path === '/animais' && req.method === 'GET') {
+      return send(res, 200, page('Pets', petList(), user, {
+        active: 'pets', action: '<a class="button" href="/animais/novo">Novo pet</a>'
+      }));
+    }
+    if (user === 'admin' && path === '/animais/novo' && req.method === 'GET') {
+      if ([...url.searchParams.keys()].some(key => key !== 'tutor')) throw error('Parâmetros de cadastro inválidos.');
+      const id = optionalId(url.searchParams, 'tutor');
+      return send(res, 200, page('Novo pet', newPetForm(session, id ? findTutor(id) : null), user, { active: 'pets' }));
+    }
+    if (user === 'admin' && path === '/animais' && req.method === 'POST') {
+      if (url.search) throw error('Envie os dados do pet somente pelo formulário.');
+      return await createPet(req, res, session, user);
     }
     const animalPath = path.match(/^\/animais\/(\d+)$/);
     if (animalPath && user === 'admin' && req.method === 'GET') {
-      const animal = get('SELECT * FROM animais WHERE id = ?', animalPath[1]);
-      if (!animal) throw error('Animal não encontrado.', 404);
-      const exams = all('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE a.id = ? ORDER BY e.id DESC', animal.id);
-      return send(res, 200, page('Histórico de ' + animal.nome,
-        `<a class="button" href="/novo?animal=${animal.id}">Registrar outro exame</a>${exams.map(examCard).join('')}`, user));
+      const pet = findPet(idValue(animalPath[1]));
+      return send(res, 200, page(pet.nome, petDetail(pet), user, { active: 'pets' }));
     }
     const filePath = path.match(/^\/arquivos\/(\d+)$/);
     if (filePath && req.method === 'GET') {

@@ -8,7 +8,7 @@ Os pedidos chegam à veterinária responsável por telefone, WhatsApp ou contato
 
 ## Fluxo e regras confirmadas
 
-- **Tutor e animal.** Nome e telefone identificam o cadastro do tutor. O cadastro rápido vincula o animal ao tutor e permite reutilizá-lo em novos pedidos.
+- **Tutor e animal.** Nome e telefone identificam o cadastro do tutor. Cada pet pertence a um tutor e pode existir sem exames. O cadastro rápido durante um pedido continua disponível.
 - **Pedido e prontuário.** Cada exame entra no histórico do animal e registra o motivo da solicitação. Pode vir de uma clínica, de um veterinário autônomo ou diretamente do tutor. O prontuário mostra o motivo e o histórico autorizado antes de abrir o laudo.
 - **Veterinário solicitante.** Nome opcional por exame, separado da conta solicitante que determina o acesso. Somente a veterinária responsável cadastra, corrige ou limpa esse dado, nos pedidos novos ou no prontuário de exames existentes, inclusive publicados e recebidos. O servidor aceita até 100 caracteres sem truncar, remove espaços das pontas e normaliza acentos. Exames antigos começam sem nome, sem inferências. Prontuário e PDF mostram Não cadastrado na ausência do dado. A edição preserva conta proprietária, histórico, arquivos, acesso, valores, datas, totais, revisões financeiras e UUID da baixa.
 - **Ordenação atual.** No painel da veterinária responsável, os exames aguardando laudo vêm primeiro, com os pedidos mais recentes no topo de cada grupo. No portal da clínica e do veterinário autônomo, aparecem os exames publicados que cada conta pode acessar, do pedido mais recente ao mais antigo.
@@ -26,7 +26,7 @@ A correção A03 foi recuperada e validada localmente em dezembro de 2026 a part
 
 ### Funcionalidades disponíveis
 
-- **Veterinária** — Cadastro e busca de tutores, reutilização de animais, pedidos de ultrassom e raio-X, identificação opcional do veterinário solicitante, prontuário, histórico, publicação de PDF e imagens e substituição do PDF.
+- **Veterinária** — Cadastro e busca de tutores, cadastro independente e consulta de pets, reutilização de animais, pedidos de ultrassom e raio-X, identificação opcional do veterinário solicitante, prontuário, histórico, publicação de PDF e imagens e substituição do PDF.
 - **Clínicas e autônomos** — Consulta dos próprios exames publicados, com histórico autorizado e acesso aos respectivos arquivos. O modo local inclui quatro contas. O piloto habilita apenas a veterinária e uma clínica.
 - **Atendimento direto** — A veterinária pode registrar o pedido e publicar o laudo. O tutor não tem login.
 - **Financeiro da veterinária** — Conferência, fechamento por clínica e mês de realização, baixa de um ou mais exames, correção individual com histórico e exportação mensal em PDF.
@@ -47,9 +47,17 @@ A suíte passou de 61 para 63 testes. As duas regressões adicionais confirmam q
 
 A tela de entrada usa a [marca local opcional](../README.md#marca-local-da-animagem), com alternativa em texto. A alteração visual se limita ao acesso e às mensagens de autenticação. A avaliação da cliente está pendente. O arquivo comercial fica fora da distribuição pública.
 
+### Pets e Tutores (RF02, Fase 02-A)
+
+A navegação administrativa oferece Exames, Pets, Tutores e Financeiro. A veterinária pode [cadastrar um pet](../README.md#pets-tutores-e-prontuários) pela aba Pets ou pela ficha do tutor. O servidor valida o responsável por `tutores.id` e grava `animais.tutor_id`, o nome e o telefone do responsável a partir da mesma linha. Não há migração. O vínculo entre `exames.animal` e `animais.id` mantém históricos independentes mesmo para homônimos.
+
+O cadastro independente usa uma chave por formulário. A sessão mantém os últimos 64 formulários, incluindo o resultado dos envios concluídos. Repetir um envio idêntico abre o mesmo pet. Uma chave já usada com dados diferentes, expirada ou de outra sessão gera HTTP 409. A proteção não identifica cadastros repetidos enviados por formulários distintos. Pedidos com tutor e animal incompatíveis são recusados antes da gravação.
+
+A suíte de pets acrescenta 11 subtestes e um teste principal aos 66 anteriores. A homologação em aparelhos físicos está pendente.
+
 ### Evolução planejada da Animagem 2.0
 
-O plano inclui abas separadas para pets e tutores, ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
+Edição cadastral (02-B), arquivamento, reativação e obituário (02-C) permanecem pendentes. O plano inclui ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
 
 ## Piloto remoto com dados fictícios
 
