@@ -49,11 +49,23 @@ A tela de entrada usa a [marca local opcional](../README.md#marca-local-da-anima
 
 ### Pets e Tutores (RF02, Fase 02-A)
 
-A navegação administrativa oferece Exames, Pets, Tutores e Financeiro. A veterinária pode [cadastrar um pet](../README.md#pets-tutores-e-prontuários) pela aba Pets ou pela ficha do tutor. O servidor valida o responsável por `tutores.id` e grava `animais.tutor_id`, o nome e o telefone do responsável a partir da mesma linha. Não há migração. O vínculo entre `exames.animal` e `animais.id` mantém históricos independentes mesmo para homônimos.
+A navegação administrativa oferece Exames, Pets, Tutores e Financeiro. A veterinária pode [cadastrar um pet](../README.md#pets-tutores-e-prontuários) pela aba Pets ou pela ficha do tutor. O servidor valida o responsável por `tutores.id` e grava `animais.tutor_id`, o nome e o telefone do responsável a partir da mesma linha. A Fase 02-A não exigiu migração. O vínculo entre `exames.animal` e `animais.id` mantém históricos independentes mesmo para homônimos.
 
 O cadastro independente usa uma chave por formulário. A sessão mantém os últimos 64 formulários, incluindo o resultado dos envios concluídos. Repetir um envio idêntico abre o mesmo pet. Uma chave já usada com dados diferentes, expirada ou de outra sessão gera HTTP 409. A proteção não identifica cadastros repetidos enviados por formulários distintos. Pedidos com tutor e animal incompatíveis são recusados antes da gravação.
 
 A suíte de pets acrescenta 11 subtestes e um teste principal aos 66 anteriores. A homologação em aparelhos físicos está pendente.
+
+### Fundamentos cadastrais (RF02, Fase 02-B.1)
+
+Antes de aceitar requisições, o servidor ativa as chaves estrangeiras e executa a inicialização em uma transação `BEGIN IMMEDIATE`. Bancos novos e bases anteriores com `PRAGMA user_version = 0` recebem a estrutura da versão 1. A versão 1 não repete a captura. Em cada inicialização o servidor confere as seis tabelas e a unicidade da baixa, executa `foreign_key_check` e verifica responsáveis atuais, revisões cadastrais e identificações existentes. Essas verificações podem percorrer registros e índices, sem carregar o conteúdo dos anexos. Um animal sem tutor ou um vínculo histórico com outro responsável interrompe a inicialização. Os nomes históricos podem diferir dos atuais. Versões desconhecidas, migrações parciais ou definições incompatíveis interrompem a inicialização. Consulte o [procedimento de backup e reversão](../README.md#atualização-segura).
+
+- `tutores.cadastro_revisao` e `animais.cadastro_revisao` são inteiros não negativos, obrigatórios, iniciados em zero. Ficam reservados para o futuro controle de concorrência. A unicidade de nome e telefone permanece.
+- A comparação das declarações SQL preserva os valores literais e ignora espaços, comentários e diferenças entre maiúsculas e minúsculas nas palavras-chave. Aceita as definições previstas pelo projeto, inclusive o formato financeiro antigo testado. Uma estrutura personalizada pode exigir revisão mesmo que seja equivalente. Não há reparo automático de dados inconsistentes.
+- `tutores` fornece o nome e o telefone atuais. A criação do animal mantém as cópias em `animais` no mesmo comando. Antes da captura de legado, a migração confere os responsáveis e os dados redundantes. Vínculos ausentes, pares ambíguos ou divergências interrompem a transação sem tentar corrigir cadastros. Bancos anteriores à coluna `tutor_id` seguem a conversão original por par nome e telefone quando ainda não há tutores.
+- `exame_identificacao` guarda uma linha por exame, com `exame_id` como chave primária, `tutor_id`, `animal_nome`, `tutor_nome`, `capturado_em` em UTC e `origem`. O animal é obtido por `exames.animal`. Não há cópia de telefone. A captura de `legado` registra apenas o que estava disponível na migração. A de `pedido` consulta os cadastros oficiais na transação de criação. Nenhuma das duas confirma dados clínicos de emissão de laudo.
+- A consulta compartilhada dos exames utiliza `LEFT JOIN` e sinaliza identificações ausentes, inclusive no Financeiro. Uma gravação externa ao servidor pode deixar um exame sem identificação. Não há preenchimento retroativo na reinicialização nem retificação nesta fase. Índices por `animais(tutor_id)` e `exames(animal)` apoiam a ficha do tutor e o histórico do animal quando ainda não há cobertura equivalente.
+
+A suíte cadastral usa o esquema fictício de `230bad5`, compara registros, documentos e fechamento, simula alterações posteriores diretamente na cópia de teste e verifica reversão, restauração e reinício. A validação local não homologa produção.
 
 ### Evolução planejada da Animagem 2.0
 

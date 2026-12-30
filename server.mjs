@@ -49,20 +49,7 @@ if (pilot) {
 mkdirSync(dirname(databasePath), { recursive: true });
 const db = new DatabaseSync(databasePath);
 db.exec('PRAGMA busy_timeout = 5000');
-db.exec(`
-  CREATE TABLE IF NOT EXISTS animais (
-    id INTEGER PRIMARY KEY, nome TEXT NOT NULL, tutor TEXT NOT NULL, telefone TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS exames (
-    id INTEGER PRIMARY KEY, animal INTEGER NOT NULL REFERENCES animais(id),
-    tipo TEXT NOT NULL, motivo TEXT NOT NULL, solicitante TEXT NOT NULL,
-    criado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, publicado INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS arquivos (
-    id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERENCES exames(id),
-    tipo TEXT NOT NULL, bytes BLOB NOT NULL
-  );
-`);
+db.exec('PRAGMA foreign_keys = ON');
 
 const accounts = new Map(pilot ? [['admin', 'Veterinária'], ['ekovet', clinicName]] : [
   ['admin', 'Veterinária'],
@@ -513,9 +500,15 @@ async function confirmFinancial(req, res, id) {
   redirect(res, '/exames/' + id + '#financeiro');
 }
 
+// Missing snapshots must neither hide exams nor attribute today's names to past care.
+const examQuery = `SELECT e.*,
+  coalesce(i.animal_nome, 'Pet sem identificação histórica') AS nome,
+  coalesce(i.tutor_nome, 'Tutor sem identificação histórica') AS tutor
+  FROM exames e LEFT JOIN exame_identificacao i ON i.exame_id = e.id`;
+
 function monthlyFinance(params, defaults = false) {
   const { clinic, month } = financialFilter(params, defaults);
-  const exams = all(`SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal
+  const exams = all(`${examQuery}
     WHERE e.solicitante = ? AND substr(e.data_exame, 1, 7) = ? AND e.valor_centavos IS NOT NULL
     AND e.financeiro_situacao IN ('em_aberto', 'recebido') ORDER BY e.data_exame, e.id`, clinic, month);
   const totals = exams.reduce((sums, exam) => {
@@ -616,7 +609,7 @@ async function financePdf({ clinic, month, exams, totals }) {
 
 function financePage(params) {
   const { clinic, month, exams, totals } = monthlyFinance(params, true);
-  const unconfirmed = all(`SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal
+  const unconfirmed = all(`${examQuery}
     WHERE e.solicitante = ? AND e.financeiro_situacao = 'a_conferir' ORDER BY e.id DESC`, clinic);
   const options = [...accounts].filter(([id]) => clinicIds.has(id)).map(([id, label]) =>
     `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(label)}</option>`).join('');
@@ -843,7 +836,10 @@ async function createPet(req, res, session, user) {
 function newExam(animalId, tutorId, form = new URLSearchParams(), message = '') {
   const tutor = tutorId ? findTutor(tutorId) : null;
   if (animalId) findPet(animalId, tutorId);
-  const animals = tutor ? all('SELECT * FROM animais WHERE tutor_id = ? ORDER BY nome, id', tutor.id) : all('SELECT * FROM animais ORDER BY nome, id');
+  const selection = `SELECT a.id, a.nome, t.nome AS tutor FROM animais a
+    JOIN tutores t ON t.id = a.tutor_id`;
+  const animals = tutor ? all(selection + ' WHERE t.id = ? ORDER BY a.nome, a.id', tutor.id)
+    : all(selection + ' ORDER BY a.nome, a.id');
   const options = animals.map(a =>
     `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>#${a.id} · ${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
   const requesters = [...accounts].filter(([id]) => id !== 'admin').map(([id, label]) =>
@@ -909,6 +905,11 @@ async function createExam(req, res, user) {
         animal = insertPet(name, ownerId);
       }
       exam = run('INSERT INTO exames (animal, tipo, motivo, solicitante, veterinario_solicitante) VALUES (?, ?, ?, ?, ?)', animal, type, reason, requester, veterinarian);
+      const identity = run(`INSERT INTO exame_identificacao (exame_id, tutor_id, animal_nome, tutor_nome, origem)
+        SELECT e.id, t.id, a.nome, t.nome, 'pedido' FROM exames e
+        JOIN animais a ON a.id = e.animal JOIN tutores t ON t.id = a.tutor_id
+        WHERE e.id = ?`, exam.lastInsertRowid);
+      if (identity.changes !== 1) throw error('Não foi possível identificar o pedido.', 409);
       db.exec('COMMIT');
     } catch (failure) {
       db.exec('ROLLBACK');
@@ -922,7 +923,7 @@ async function createExam(req, res, user) {
 }
 
 function animalHistory(id) {
-  return all('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.animal = ? ORDER BY e.id DESC', id);
+  return all(examQuery + ' WHERE e.animal = ? ORDER BY e.id DESC', id);
 }
 
 function chart(exam, user) {
@@ -1053,21 +1054,6 @@ async function publish(req, res, id) {
   redirect(res, '/exames/' + id + '/laudo');
 }
 
-db.exec('CREATE TABLE IF NOT EXISTS tutores (id INTEGER PRIMARY KEY, nome TEXT NOT NULL, telefone TEXT NOT NULL, UNIQUE(nome, telefone))');
-if (!all('PRAGMA table_info(animais)').some(column => column.name === 'tutor_id')) {
-  db.exec(`
-    BEGIN;
-    ALTER TABLE animais ADD COLUMN tutor_id INTEGER REFERENCES tutores(id);
-    INSERT OR IGNORE INTO tutores (nome, telefone) SELECT tutor, telefone FROM animais;
-    UPDATE animais SET tutor_id = (SELECT id FROM tutores WHERE nome = animais.tutor AND telefone = animais.telefone);
-    COMMIT;
-  `);
-}
-
-if (!all('PRAGMA table_info(exames)').some(column => column.name === 'veterinario_solicitante')) {
-  db.exec('ALTER TABLE exames ADD COLUMN veterinario_solicitante TEXT CHECK (veterinario_solicitante IS NULL OR length(veterinario_solicitante) <= 100)');
-}
-
 const financialColumns = [
   ['data_exame', 'TEXT'],
   ['valor_centavos', "INTEGER CHECK (valor_centavos IS NULL OR (typeof(valor_centavos) = 'integer' AND valor_centavos BETWEEN 0 AND 99999999999))"],
@@ -1076,38 +1062,188 @@ const financialColumns = [
   ['baixa_id', 'TEXT'],
   ['financeiro_revisao', "INTEGER NOT NULL DEFAULT 0 CHECK (typeof(financeiro_revisao) = 'integer' AND financeiro_revisao >= 0)"]
 ];
-const existingExamColumns = new Set(all('PRAGMA table_info(exames)').map(column => column.name));
-if (financialColumns.some(([name]) => !existingExamColumns.has(name))) {
-  db.exec('BEGIN');
-  try {
-    for (const [name, definition] of financialColumns) {
-      if (!existingExamColumns.has(name)) db.exec('ALTER TABLE exames ADD COLUMN ' + name + ' ' + definition);
+
+class MigrationError extends Error {}
+
+const revisionColumn = `cadastro_revisao INTEGER NOT NULL DEFAULT 0
+  CHECK (typeof(cadastro_revisao) = 'integer' AND cadastro_revisao >= 0)`;
+const identitySchema = `CREATE TABLE exame_identificacao (
+  exame_id INTEGER PRIMARY KEY REFERENCES exames(id),
+  tutor_id INTEGER NOT NULL REFERENCES tutores(id),
+  animal_nome TEXT NOT NULL CHECK (length(trim(animal_nome)) > 0),
+  tutor_nome TEXT NOT NULL CHECK (length(trim(tutor_nome)) > 0),
+  capturado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  origem TEXT NOT NULL CHECK (origem IN ('pedido', 'legado'))
+)`;
+
+// The first column must cover the lookup even if a wider index already exists.
+function ensureLookup(table, column) {
+  const covered = get(`SELECT 1 FROM pragma_index_list(?) AS idx
+    JOIN pragma_index_info(idx.name) AS col
+    WHERE idx.partial = 0 AND col.seqno = 0 AND col.name = ?`, table, column);
+  if (!covered) db.exec(`CREATE INDEX idx_${table}_${column} ON ${table}(${column})`);
+}
+
+// Compare the declarations produced by this application, preserving literals and
+// token boundaries. SQLite may retain comments and spacing from earlier releases.
+function sqlTokens(sql) {
+  return (sql.match(/'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\w+|>=|<=|\S/g) ?? [])
+    .filter(token => !token.startsWith('--') && !token.startsWith('/*'))
+    .map(token => token.startsWith("'") ? token : token.toLowerCase())
+    .join(' ');
+}
+
+const petColumns = 'id INTEGER PRIMARY KEY, nome TEXT NOT NULL, tutor TEXT NOT NULL, telefone TEXT NOT NULL';
+const ownerColumn = 'tutor_id INTEGER REFERENCES tutores(id)';
+const tutorColumns = 'id INTEGER PRIMARY KEY, nome TEXT NOT NULL, telefone TEXT NOT NULL';
+const examColumns = `id INTEGER PRIMARY KEY, animal INTEGER NOT NULL REFERENCES animais(id),
+  tipo TEXT NOT NULL, motivo TEXT NOT NULL, solicitante TEXT NOT NULL,
+  criado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, publicado INTEGER NOT NULL DEFAULT 0`;
+const vetColumn = `veterinario_solicitante TEXT
+  CHECK (veterinario_solicitante IS NULL OR length(veterinario_solicitante) <= 100)`;
+const fileColumns = `id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERENCES exames(id),
+  tipo TEXT NOT NULL, bytes BLOB NOT NULL`;
+const correctionColumns = `id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERENCES exames(id),
+  baixa_id TEXT NOT NULL UNIQUE, motivo TEXT NOT NULL,
+  corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
+  data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL`;
+
+function validateStructure() {
+  const tables = new Map(all("SELECT name, sql FROM sqlite_schema WHERE type='table'")
+    .map(({ name, sql }) => [name.toLowerCase(), sqlTokens(sql)]));
+  function requireTable(name, ...definitions) {
+    if (!definitions.some(sql => tables.get(name) === sqlTokens(sql))) {
+      throw new MigrationError('Estrutura incompatível na tabela ' + name + '.');
     }
-    db.exec('COMMIT');
-  } catch (failure) {
-    db.exec('ROLLBACK');
-    throw failure;
+  }
+  requireTable('animais', `CREATE TABLE animais (${petColumns}, ${ownerColumn}, ${revisionColumn})`);
+  requireTable('tutores', `CREATE TABLE tutores (${tutorColumns}, ${revisionColumn}, UNIQUE(nome, telefone))`);
+  requireTable('arquivos', `CREATE TABLE arquivos (${fileColumns})`);
+  requireTable('correcoes_baixa', `CREATE TABLE correcoes_baixa (${correctionColumns})`);
+  requireTable('exame_identificacao', identitySchema);
+
+  // Some installations already had financial columns when the requesting vet
+  // was introduced. Only the early four-column layout lacked both CHECKs.
+  const finance = financialColumns.map(([name, spec]) => name + ' ' + spec);
+  const early = ['data_exame TEXT', 'valor_centavos INTEGER',
+    "financeiro_situacao TEXT NOT NULL DEFAULT 'a_conferir'", 'baixado_em TEXT'];
+  const examTable = fields => `CREATE TABLE exames (${examColumns}, ${fields.join(', ')})`;
+  requireTable('exames', examTable([vetColumn, ...finance]),
+    examTable([...early, vetColumn, ...finance.slice(4)]),
+    examTable([...finance.slice(0, 4), vetColumn, ...finance.slice(4)]),
+    examTable([...finance, vetColumn]));
+
+  const uniqueReceipt = all('PRAGMA index_list(exames)').some(idx =>
+    idx.unique && !idx.partial && all('SELECT name FROM pragma_index_info(?)', idx.name)
+      .map(col => col.name).join(',') === 'baixa_id');
+  if (!uniqueReceipt) throw new MigrationError('Unicidade da baixa ausente.');
+}
+
+function validateOwners() {
+  // A nullable FK passes foreign_key_check. Check current owner copies separately.
+  if (get(`SELECT 1 FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id
+    WHERE t.id IS NULL OR t.id <= 0 OR t.nome IS NOT a.tutor OR t.telefone IS NOT a.telefone
+      OR trim(a.nome) = '' OR trim(t.nome) = '' OR trim(t.telefone) = '' LIMIT 1`)) {
+    throw new MigrationError('Vínculo ausente ou dados divergentes em animais.');
   }
 }
 
-db.exec('BEGIN IMMEDIATE');
-try {
+function validateLinks() {
+  if (get('PRAGMA foreign_key_check')) throw new MigrationError('Referências inválidas no banco.');
+  for (const table of ['animais', 'tutores']) {
+    if (get(`SELECT 1 FROM ${table} WHERE typeof(cadastro_revisao) <> 'integer' OR cadastro_revisao < 0 LIMIT 1`)) {
+      throw new MigrationError('Revisão cadastral inválida em ' + table + '.');
+    }
+  }
+  // Start from existing identities: gaps remain visible and are never backfilled.
+  if (get(`SELECT 1 FROM exame_identificacao i JOIN exames e ON e.id = i.exame_id
+    JOIN animais a ON a.id = e.animal
+    WHERE i.tutor_id IS NOT a.tutor_id OR i.origem NOT IN ('pedido','legado')
+       OR trim(i.animal_nome) = '' OR trim(i.tutor_nome) = '' OR trim(i.capturado_em) = '' LIMIT 1`)) {
+    throw new MigrationError('Identificação histórica inconsistente.');
+  }
+}
+
+function migrateIdentities(version) {
+  if (version === 1) return;
+  const tables = ['tutores', 'animais'];
+  const existing = get("SELECT 1 FROM sqlite_schema WHERE name = 'exame_identificacao' COLLATE NOCASE");
+  const revisions = tables.map(table => all(`PRAGMA table_info(${table})`)
+    .some(column => column.name === 'cadastro_revisao'));
+  if (version !== 0 || existing || revisions.some(Boolean)) {
+    throw new MigrationError('Versão desconhecida ou estrutura cadastral parcial.');
+  }
+  validateOwners();
+  if (get('SELECT 1 FROM tutores GROUP BY nome, telefone HAVING count(*) > 1 LIMIT 1')) {
+    throw new MigrationError('Identificação de tutor ambígua.');
+  }
+  if (!all("PRAGMA index_list(tutores)").some(idx => idx.unique && !idx.partial &&
+      all('SELECT name FROM pragma_index_info(?) ORDER BY seqno', idx.name).map(c => c.name).join(',') === 'nome,telefone')) {
+    throw new MigrationError('Restrições cadastrais incompatíveis.');
+  }
+  for (const table of tables) db.exec(`ALTER TABLE ${table} ADD COLUMN ${revisionColumn}`);
+  db.exec(identitySchema);
+  db.exec(`INSERT INTO exame_identificacao (exame_id, tutor_id, animal_nome, tutor_nome, origem)
+    SELECT e.id, a.tutor_id, a.nome, a.tutor, 'legado'
+    FROM exames e JOIN animais a ON a.id = e.animal`);
+  if (get(`SELECT 1 FROM exames e LEFT JOIN exame_identificacao i ON i.exame_id = e.id
+           WHERE i.exame_id IS NULL LIMIT 1`)) {
+    throw new MigrationError('Referências inválidas na implantação cadastral.');
+  }
+  db.exec('PRAGMA user_version = 1');
+}
+
+function initializePreviousSchema() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS animais (${petColumns});
+    CREATE TABLE IF NOT EXISTS exames (${examColumns});
+    CREATE TABLE IF NOT EXISTS arquivos (${fileColumns});
+    CREATE TABLE IF NOT EXISTS tutores (${tutorColumns}, UNIQUE(nome, telefone));
+  `);
+  if (!all('PRAGMA table_info(animais)').some(column => column.name === 'tutor_id')) {
+    if (get('SELECT 1 FROM tutores LIMIT 1') && get('SELECT 1 FROM animais LIMIT 1')) {
+      throw new MigrationError('Animais sem vínculo em base com tutores existentes.');
+    }
+    db.exec(`
+      ALTER TABLE animais ADD COLUMN ${ownerColumn};
+      INSERT OR IGNORE INTO tutores (nome, telefone) SELECT tutor, telefone FROM animais;
+      UPDATE animais SET tutor_id = (SELECT id FROM tutores WHERE nome = animais.tutor AND telefone = animais.telefone);
+    `);
+  }
+
+  if (!all('PRAGMA table_info(exames)').some(column => column.name === 'veterinario_solicitante')) {
+    db.exec('ALTER TABLE exames ADD COLUMN ' + vetColumn);
+  }
+  const existingExamColumns = new Set(all('PRAGMA table_info(exames)').map(column => column.name));
+  for (const [name, definition] of financialColumns) {
+    if (!existingExamColumns.has(name)) db.exec('ALTER TABLE exames ADD COLUMN ' + name + ' ' + definition);
+  }
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS exames_baixa_id_unico ON exames(baixa_id);
-    CREATE TABLE IF NOT EXISTS correcoes_baixa (
-      id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERENCES exames(id),
-      baixa_id TEXT NOT NULL UNIQUE, motivo TEXT NOT NULL,
-      corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
-      data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS correcoes_baixa (${correctionColumns});
   `);
   for (const exam of all("SELECT id FROM exames WHERE financeiro_situacao = 'recebido' AND baixa_id IS NULL")) {
     run('UPDATE exames SET baixa_id = ? WHERE id = ?', randomUUID(), exam.id);
   }
+}
+
+// Keep earlier upgrades and this migration atomic, before accepting requests.
+db.exec('BEGIN IMMEDIATE');
+try {
+  const { user_version: version } = get('PRAGMA user_version');
+  if (version === 0) initializePreviousSchema();
+  migrateIdentities(version);
+  validateStructure();
+  if (version === 1) validateOwners();
+  validateLinks();
+  ensureLookup('animais', 'tutor_id');
+  ensureLookup('exames', 'animal');
   db.exec('COMMIT');
 } catch (failure) {
-  db.exec('ROLLBACK');
-  throw failure;
+  if (db.isTransaction) db.exec('ROLLBACK');
+  db.close();
+  if (failure instanceof MigrationError) throw failure;
+  throw new MigrationError('Falha na migração SQLite. Verifique a estrutura e as restrições (' + (failure.errcode ?? 'erro') + ').');
 }
 
 // Only the local demo may display the private artwork. Keep a single snapshot
@@ -1180,10 +1316,9 @@ createServer(async (req, res) => {
       return redirect(res, '/', cookieName + '=; Max-Age=0' + cookieFlags);
     }
     if (path === '/' && req.method === 'GET') {
-      const query = 'SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal';
       const exams = user === 'admin'
-        ? all(query + ' ORDER BY e.publicado ASC, e.id DESC')
-        : all(query + ' WHERE e.publicado = 1 AND e.solicitante = ? ORDER BY e.id DESC', user);
+        ? all(examQuery + ' ORDER BY e.publicado ASC, e.id DESC')
+        : all(examQuery + ' WHERE e.publicado = 1 AND e.solicitante = ? ORDER BY e.id DESC', user);
       const pending = user === 'admin'
         ? examGroup('Aguardando laudo', exams.filter(exam => !exam.publicado), 'Nenhum exame aguardando laudo.')
         : '';
@@ -1216,7 +1351,7 @@ createServer(async (req, res) => {
     }
     const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa|\/veterinario-solicitante)?$/);
     if (examPath) {
-      const exam = get('SELECT e.*, a.nome, a.tutor FROM exames e JOIN animais a ON a.id = e.animal WHERE e.id = ?', examPath[1]);
+      const exam = get(examQuery + ' WHERE e.id = ?', examPath[1]);
       if (!allowed(user, exam)) throw error('Exame não encontrado.', 404);
       if (examPath[2] === '/veterinario-solicitante' && req.method === 'POST') {
         if (user !== 'admin') throw error('Página não encontrada.', 404);

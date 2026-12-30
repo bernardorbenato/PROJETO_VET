@@ -2,6 +2,8 @@
 
 ## Execução local
 
+**Antes de iniciar com um banco existente**, leia [Migração cadastral e identificação dos exames](#migração-cadastral-e-identificação-dos-exames). A inicialização pode alterar a estrutura do banco selecionado. Faça e teste uma cópia de segurança antes da atualização.
+
 O portal permite cadastrar tutores e animais, registrar exames, publicar laudos e acompanhar o fechamento financeiro por clínica. Use somente dados e arquivos fictícios. Consulte o [estado do projeto e as pendências de homologação](docs/projeto.md#estado-atual).
 
 O campo `engines.node` do [package.json](package.json) declara `>=25`. O ambiente validado localmente usa Node.js 26.15.1 e npm 11.21.3. O piloto especifica Node.js 26.14.0.
@@ -30,7 +32,7 @@ node --check server.mjs
 npm test
 ```
 
-A suíte de 78 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+A suíte de 116 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
 
 ### Primeiro teste manual
 
@@ -55,6 +57,21 @@ No painel de exames, use **Abrir prontuário** para conferir o motivo e os exame
 O formulário de novo pet protege contra reenvios na mesma sessão. Para cadastrar outro pet com o mesmo nome, abra um novo formulário. Se o formulário expirar, confira a lista de pets antes de tentar novamente.
 
 Execute `node --test tests/pets-tutores.test.mjs` para verificar cadastros independentes, históricos, homônimos, reenvios, permissões, falhas de gravação e reinício com dados fictícios.
+
+## Migração cadastral e identificação dos exames
+
+A Fase 02-B.1 prepara revisões em tutores e animais. A edição cadastral continua pendente. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
+
+As fichas e a seleção para um novo exame usam os cadastros atuais. Os cartões de exames, históricos, prontuários, páginas dos laudos e fechamento financeiro, inclusive o PDF regenerado, usam a identificação do exame. Se ela estiver ausente, o exame continua visível com uma indicação de ausência. Reiniciar não reconstrói nomes históricos perdidos. Os documentos armazenados permanecem intactos.
+
+### Atualização segura
+
+1. Pare as gravações, identifique o banco selecionado e preserve a versão anterior do aplicativo. Em demonstração o arquivo é `data/teste.sqlite` junto ao servidor. No piloto confira `VET_DB_PATH`. Exija autorização para operar sobre bancos existentes.
+2. Antes de iniciar a versão nova, use os [comandos de backup e restauração](#banco-backup-e-restauração) com os caminhos apropriados. Guarde a cópia protegida também fora do ambiente. Restaure em outro arquivo, nunca sobre o original.
+3. Ensaie em ambiente isolado com dados fictícios. Confira `PRAGMA integrity_check` (ok), `PRAGMA foreign_key_check` (nenhuma linha), IDs, vínculos, quantidades, hashes dos anexos, valores e baixas. Compare também após reiniciar. Uma implementação futura em ambiente real requer validação e autorização próprias.
+4. Em caso de erro, mantenha o serviço parado e investigue o diagnóstico. Não altere manualmente o marcador de versão. Para reverter, preserve o banco migrado, restaure a cópia anterior em novo destino e confira os dados antes de selecionar a versão antiga com o banco correspondente. Havendo novas gravações, reconcilie-as antes de reverter.
+
+Execute `node --test tests/migracao-cadastral.test.mjs` para os 38 testes de migração, restauração, histórico, permissões, documentos e falhas simuladas. A cada reinício, inclusive em bancos já migrados, o servidor confere a estrutura e os vínculos antes de aceitar requisições. Se detectar uma inconsistência impeditiva, interrompe a abertura sem tentar corrigir os dados. Uma identificação ausente continua sinalizada e não impede a consulta ao exame. Veja os [detalhes de compatibilidade](docs/projeto.md#fundamentos-cadastrais-rf02-fase-02-b1).
 
 ## Veterinário solicitante do exame
 
