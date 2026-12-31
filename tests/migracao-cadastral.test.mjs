@@ -178,7 +178,7 @@ test('230bad5, backup, restauração, preservação e reexecução', async t => 
   }
   const db = await s.start();
   assert.deepEqual(s.snapshot(), before);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.equal(db.prepare('PRAGMA index_list(animais)').all().length, 1);
   assert.equal(db.prepare('PRAGMA index_list(exames)').all().length, 2);
   const ids = s.identities();
@@ -343,7 +343,7 @@ for (const [label, sql, error] of [
   ['tabela incompatível', 'CREATE TABLE exame_identificacao(exame_id TEXT)', /parcial/],
   ['versão incompleta', 'PRAGMA user_version=1', /incompatível/],
   ['sem unicidade', '', /Restrições cadastrais/],
-  ['versão futura', 'PRAGMA user_version=2', /desconhecida/]
+  ['versão futura', 'PRAGMA user_version=3', /desconhecida/]
 ]) {
   test('Recusa sem sobrescrita ou exposição de nomes — ' + label, async t => {
     const s = await sandbox(t);
@@ -426,4 +426,37 @@ test('Formatação SQL equivalente conserva a identificação em reinicializaç�
     assert.deepEqual(s.identities(), identities);
     s.check();
   }
+});
+
+test('Versão 1 preserva snapshots e revisões na migração e no reinício da versão 2', async t => {
+  const s = await sandbox(t);
+  seed(s.open());
+  const db = await s.start();
+  db.exec("DROP TABLE animal_detalhes; PRAGMA user_version=1; UPDATE animais SET nome='Novo', cadastro_revisao=4 WHERE id=1");
+  const before = [s.rows('animais'), s.identities(), s.snapshot()];
+  const upgraded = await s.start();
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.deepEqual(s.rows('animal_detalhes'), []);
+  upgraded.exec("INSERT INTO animal_detalhes(animal_id, especie) VALUES(1, 'Canina')");
+  for (const id of [1, 999]) {
+    assert.throws(() => upgraded.exec('INSERT INTO animal_detalhes(animal_id) VALUES(' + id + ')'), /constraint/i);
+  }
+  assert.throws(() => upgraded.exec('UPDATE animal_detalhes SET idade=1'), /constraint/i);
+  await s.start();
+  assert.equal(s.rows('animal_detalhes')[0].especie, 'Canina');
+  assert.deepEqual([s.rows('animais'), s.identities(), s.snapshot()], before);
+  s.check();
+});
+
+test('Migração v1 inválida reverte tabela e versão e recusa estrutura parcial', async t => {
+  const s = await sandbox(t);
+  const db = await s.start();
+  db.exec('DROP TABLE animal_detalhes; PRAGMA user_version=1; DROP INDEX exames_baixa_id_unico');
+  const failed = await s.start(/Unicidade/);
+  assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(failed.prepare("SELECT 1 FROM sqlite_schema WHERE name='animal_detalhes'").get(), undefined);
+  failed.exec('CREATE TABLE animal_detalhes(animal_id TEXT)');
+  const partial = await s.start(/parcial/);
+  partial.exec('PRAGMA user_version=2');
+  await s.start(/incompatível na tabela animal_detalhes/);
 });

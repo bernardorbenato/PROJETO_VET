@@ -72,9 +72,17 @@ Se outra tela já salvou uma alteração, confira os valores digitados antes de 
 
 Execute `node --test tests/editar-tutores.test.mjs` para validar a edição com dados fictícios.
 
+### Editar um pet
+
+Na conta **Veterinária**, abra **Pets**, confira o número do cadastro e o tutor e selecione **Editar cadastro**. O nome é obrigatório (até 100 caracteres). Espécie (60), raça (100) e sexo são opcionais. A edição mantém o tutor e o histórico. O cadastro rápido de exames continua disponível sem esses dados.
+
+Informe o nascimento ou uma idade aproximada inteira não negativa em dias, meses ou anos com a data de referência. Use datas reais até hoje, pelo horário de São Paulo. Para trocar de modalidade, limpe a anterior. Deixe os campos em branco se desconhecer a idade. O portal não calcula uma data de nascimento a partir da estimativa.
+
+Use **Salvar alterações** ou **Cancelar**. Em caso de conflito, confira o que digitou antes de escolher **Recarregar cadastro atualizado**. A recarga substitui os valores do formulário pelos salvos. Para testar isoladamente, execute `node --test tests/editar-pets.test.mjs`.
+
 ## Migração cadastral e identificação dos exames
 
-A Fase 02-B.1 prepara revisões em tutores e animais. A Fase 02-B.2 usa a revisão do tutor ao salvar alterações de nome e telefone. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
+A versão 2 acrescenta a tabela opcional de detalhes dos pets sem preencher dados antigos. A Fase 02-B.1 prepara revisões em tutores e animais. A Fase 02-B.2 usa a revisão do tutor ao salvar alterações de nome e telefone. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
 
 As fichas e a seleção para um novo exame usam os cadastros atuais. Os cartões de exames, históricos, prontuários, páginas dos laudos e fechamento financeiro, inclusive o PDF regenerado, usam a identificação do exame. Se ela estiver ausente, o exame continua visível com uma indicação de ausência. Reiniciar não reconstrói nomes históricos perdidos. Os documentos armazenados permanecem intactos.
 
@@ -85,7 +93,7 @@ As fichas e a seleção para um novo exame usam os cadastros atuais. Os cartões
 3. Ensaie em ambiente isolado com dados fictícios. Confira `PRAGMA integrity_check` (ok), `PRAGMA foreign_key_check` (nenhuma linha), IDs, vínculos, quantidades, hashes dos anexos, valores e baixas. Compare também após reiniciar. Uma implementação futura em ambiente real requer validação e autorização próprias.
 4. Em caso de erro, mantenha o serviço parado e investigue o diagnóstico. Não altere manualmente o marcador de versão. Para reverter, preserve o banco migrado, restaure a cópia anterior em novo destino e confira os dados antes de selecionar a versão antiga com o banco correspondente. Havendo novas gravações, reconcilie-as antes de reverter.
 
-Execute `node --test tests/migracao-cadastral.test.mjs` para os 38 testes de migração, restauração, histórico, permissões, documentos e falhas simuladas. A cada reinício, inclusive em bancos já migrados, o servidor confere a estrutura e os vínculos antes de aceitar requisições. Se detectar uma inconsistência impeditiva, interrompe a abertura sem tentar corrigir os dados. Uma identificação ausente continua sinalizada e não impede a consulta ao exame. Veja os [detalhes de compatibilidade](docs/projeto.md#fundamentos-cadastrais-rf02-fase-02-b1).
+Execute `node --test tests/migracao-cadastral.test.mjs` para os testes de migração, restauração, histórico, permissões, documentos e falhas simuladas. A cada reinício, inclusive em bancos já migrados, o servidor confere a estrutura e os vínculos antes de aceitar requisições. Se detectar uma inconsistência impeditiva, interrompe a abertura sem tentar corrigir os dados. Uma identificação ausente continua sinalizada e não impede a consulta ao exame. Veja os [detalhes de compatibilidade](docs/projeto.md#fundamentos-cadastrais-rf02-fase-02-b1).
 
 ## Veterinário solicitante do exame
 

@@ -63,7 +63,7 @@ A suíte de pets acrescenta 11 subtestes e um teste principal aos 66 anteriores.
 
 ### Fundamentos cadastrais (RF02, Fase 02-B.1)
 
-Antes de aceitar requisições, o servidor ativa as chaves estrangeiras e executa a inicialização em uma transação `BEGIN IMMEDIATE`. Bancos novos e bases anteriores com `PRAGMA user_version = 0` recebem a estrutura da versão 1. A versão 1 não repete a captura. Em cada inicialização o servidor confere as seis tabelas e a unicidade da baixa, executa `foreign_key_check` e verifica responsáveis atuais, revisões cadastrais e identificações existentes. Essas verificações podem percorrer registros e índices, sem carregar o conteúdo dos anexos. Um animal sem tutor ou um vínculo histórico com outro responsável interrompe a inicialização. Os nomes históricos podem diferir dos atuais. Versões desconhecidas, migrações parciais ou definições incompatíveis interrompem a inicialização. Consulte o [procedimento de backup e reversão](../README.md#atualização-segura).
+Antes de aceitar requisições, o servidor ativa as chaves estrangeiras e executa a inicialização em uma transação `BEGIN IMMEDIATE`. Bancos novos e bases anteriores com `PRAGMA user_version = 0` passam pela versão 1 antes da versão 2. Bancos na versão 1 avançam sem repetir a captura. Em cada inicialização o servidor confere as sete tabelas e a unicidade da baixa, executa `foreign_key_check` e verifica responsáveis atuais, revisões cadastrais e identificações existentes. Essas verificações podem percorrer registros e índices, sem carregar o conteúdo dos anexos. Um animal sem tutor ou um vínculo histórico com outro responsável interrompe a inicialização. Os nomes históricos podem diferir dos atuais. Versões desconhecidas, migrações parciais ou definições incompatíveis interrompem a inicialização. Consulte o [procedimento de backup e reversão](../README.md#atualização-segura).
 
 - `tutores.cadastro_revisao` e `animais.cadastro_revisao` são inteiros não negativos, obrigatórios, iniciados em zero. A revisão do tutor controla a edição concorrente. A do animal permanece reservada. A unicidade de nome e telefone permanece.
 - A comparação das declarações SQL preserva os valores literais e ignora espaços, comentários e diferenças entre maiúsculas e minúsculas nas palavras-chave. Aceita as definições previstas pelo projeto, inclusive o formato financeiro antigo testado. Uma estrutura personalizada pode exigir revisão mesmo que seja equivalente. Não há reparo automático de dados inconsistentes.
@@ -79,9 +79,15 @@ Somente a veterinária acessa a ficha de edição e salva pelo endereço `/tutor
 
 O servidor verifica a revisão dentro de uma transação `BEGIN IMMEDIATE`. Ao mudar o cadastro, incrementa a revisão do tutor e atualiza as cópias de nome e telefone em todos os animais vinculados pelo mesmo `tutor_id`. Um envio sem mudanças mantém a revisão. Falhas revertem a operação inteira. A edição preserva os vínculos, as identificações históricas, os anexos e as movimentações financeiras.
 
+### Edição de pets (RF02, Fase 02-B.3)
+
+A versão 2 acrescenta `animal_detalhes`, com `animal_id` como chave primária e estrangeira para `animais(id)`. A ausência da linha indica detalhes desconhecidos. A migração não altera a estrutura de `animais`. Se a tabela já existir antes da versão 2 ou faltar na versão 2, a abertura falha sem recriá-la.
+
+Somente a veterinária pode consultar o formulário e salvar. O servidor verifica `cadastro_revisao` e grava nome e detalhes em uma transação `BEGIN IMMEDIATE`. Uma alteração efetiva incrementa a revisão uma vez. Conflitos retornam HTTP 409. Nascimento e estimativa são exclusivos. A estimativa preserva quantidade, unidade e data de referência, sem inferir nascimento. Os detalhes representam o cadastro atual e não integram os snapshots históricos. O tutor, os documentos e o financeiro permanecem intactos.
+
 ### Evolução planejada da Animagem 2.0
 
-Edição de pets (02-B.3), arquivamento, reativação e obituário (02-C) permanecem pendentes. O plano inclui ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
+Arquivamento, reativação e obituário (02-C) permanecem pendentes. O plano inclui ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
 
 ## Piloto remoto com dados fictícios
 

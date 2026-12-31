@@ -223,11 +223,13 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
     .button-secondary, .finance-filter button[formaction] { color: var(--brand); background: white; border-color: #9463b2; }
     .button-secondary:hover, .finance-filter button[formaction]:hover { color: var(--deep); background: var(--soft); }
     .pet-card { justify-content: space-between; margin: 14px 0; }
+    .pet-card > .chart-meta { width: 100%; }
     .pet-card > div, .exam-copy { min-width: 0; }
     .pet-card h2, .pet-card h3 { margin: 0 0 4px; }
     .pet-card p { margin: 4px 0 0; }
     .pet-id, .section-heading span { display: inline-block; margin-left: 6px; padding: 2px 9px; border-radius: 20px; background: var(--soft); color: var(--brand); font-size: .84rem; font-weight: 650; vertical-align: middle; }
     .pet-form { max-width: 640px; }
+    .pet-form:has(.exam-form) { max-width: 820px; margin-inline: auto; }
     .pet-form > p:first-child { color: var(--muted); font-weight: 600; }
     .form-error, .portal [role=status] { padding: 12px 16px; border-radius: 10px; font-weight: 600; border-inline-start: 4px solid currentColor; }
     .form-error { color: var(--danger); background: #fff0f3; }
@@ -819,12 +821,131 @@ function petList() {
     <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></div></article>`).join('');
 }
 
+const petFields = ['especie', 'raca', 'sexo', 'nascimento', 'idade', 'unidade', 'referencia'];
+const sexes = ['Macho', 'Fêmea'];
+const ageUnits = ['dias', 'meses', 'anos'];
+const localDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+
+function petProfile(id) {
+  return { ...findPet(id), ...get('SELECT * FROM animal_detalhes WHERE animal_id = ?', id) };
+}
+
+function petEditPage(res, user, id, values, status = 200, message = '') {
+  const path = '/animais/' + id;
+  const value = key => typeof values.get(key) === 'string' ? esc(values.get(key)) : '';
+  const select = (key, options) => `<select name="${key}"><option value="">Não informado</option>${
+    options.map(option => `<option${values.get(key) === option ? ' selected' : ''}>${option}</option>`).join('')
+  }</select>`;
+  const today = localDay.format(new Date());
+  const body = `<section class="pet-form">
+    <p>Cadastro #${id} · Apenas o nome é obrigatório.</p>
+    ${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    ${status === 409 ? `<p><a href="${path}/editar">Recarregar cadastro atualizado</a></p>` : ''}
+    <form class="exam-form" method="post" action="${path}/editar">
+      <input type="hidden" name="revisao" value="${value('revisao')}">
+      <label>Nome do pet<input name="nome" required maxlength="100" value="${value('nome')}"></label>
+      <label>Sexo${select('sexo', sexes)}</label>
+      <label>Espécie<input name="especie" maxlength="60" value="${value('especie')}"></label>
+      <label>Raça<input name="raca" maxlength="100" value="${value('raca')}"></label>
+      <fieldset class="full-width"><legend>Nascimento ou idade aproximada</legend>
+        <p class="muted">Informe a data de nascimento ou preencha os três campos da estimativa. Se não souber, deixe todos em branco.</p>
+        <div class="quick-registration">
+          <label class="full-width">Data de nascimento<input type="date" name="nascimento" max="${today}" value="${value('nascimento')}"></label>
+          <label>Idade aproximada<input inputmode="numeric" name="idade" value="${value('idade')}"></label>
+          <label>Unidade${select('unidade', ageUnits)}</label>
+          <label class="full-width">Data de referência da estimativa<input type="date" name="referencia" max="${today}" value="${value('referencia')}"></label>
+        </div>
+      </fieldset>
+      <div class="pet-actions full-width"><button>Salvar alterações</button>
+        <a class="button button-secondary" href="${path}">Cancelar</a></div>
+    </form></section>`;
+  return send(res, status, page('Editar cadastro do pet', body, user, { active: 'pets' }));
+}
+
+function petValues(form) {
+  for (const [key, value] of form) {
+    if (!['nome', 'revisao', ...petFields].includes(key) || typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) {
+      throw error('Envie apenas os campos do cadastro, com uma linha por valor.');
+    }
+  }
+  const nome = field(form, 'nome', 100, 'Nome do pet');
+  if (!nome) throw error('Informe o nome do pet.');
+  const especie = field(form, 'especie', 60, 'Espécie') || null;
+  const raca = field(form, 'raca', 100, 'Raça') || null;
+  const sexo = field(form, 'sexo', 5, 'Sexo') || null;
+  if (sexo && !sexes.includes(sexo)) throw error('Selecione um sexo válido.');
+  const nascimento = field(form, 'nascimento', 10, 'Nascimento') || null;
+  const referencia = field(form, 'referencia', 10, 'Referência') || null;
+  const unidade = field(form, 'unidade', 5, 'Unidade') || null;
+  const raw = field(form, 'idade', 16, 'Idade aproximada');
+  const idade = raw ? Number(raw) : null;
+  if (raw || unidade || referencia) {
+    if (nascimento) throw error('Informe somente o nascimento ou a idade aproximada.');
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(idade) || !ageUnits.includes(unidade) || !referencia) {
+      throw error('Informe a idade em número inteiro não negativo, a unidade e a data de referência.');
+    }
+  }
+  const date = nascimento || referencia;
+  if (date && (!validDay(date) || date > localDay.format(new Date()))) throw error('Informe uma data válida até hoje.');
+  return { nome, especie, raca, sexo, nascimento, idade, unidade, referencia };
+}
+
+async function editPet(req, res, id, user) {
+  const form = await formData(req);
+  const stale = () => error('Este cadastro mudou. Recarregue os dados antes de salvar novamente.', 409);
+  try {
+    const data = petValues(form);
+    const revision = form.get('revisao');
+    if (form.getAll('revisao').length !== 1 || !/^(0|[1-9]\d*)$/.test(revision) ||
+        !Number.isSafeInteger(Number(revision))) throw stale();
+
+    db.exec('BEGIN IMMEDIATE');
+    const pet = petProfile(id);
+    if (pet.cadastro_revisao !== Number(revision)) throw stale();
+    if (petFields.some(key => pet[key] != null && !form.has(key))) {
+      throw error('Formulário incompleto. Recarregue o cadastro e confira os dados.');
+    }
+    const detailsChanged = petFields.some(key => (pet[key] ?? null) !== data[key]);
+    const changed = detailsChanged || pet.nome !== data.nome;
+    if (changed) {
+      if (!Number.isSafeInteger(pet.cadastro_revisao + 1)) throw error('Limite de revisões atingido.', 409);
+      const updated = run(`UPDATE animais SET nome = ?, cadastro_revisao = cadastro_revisao + 1
+        WHERE id = ? AND cadastro_revisao = ?`, data.nome, id, pet.cadastro_revisao);
+      if (updated.changes !== 1) throw stale();
+      if (detailsChanged) {
+        const saved = run(`INSERT INTO animal_detalhes (animal_id, especie, raca, sexo, nascimento, idade, unidade, referencia)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(animal_id) DO UPDATE SET
+          especie = excluded.especie, raca = excluded.raca, sexo = excluded.sexo, nascimento = excluded.nascimento,
+          idade = excluded.idade, unidade = excluded.unidade, referencia = excluded.referencia`,
+          id, ...petFields.map(key => data[key]));
+        if (saved.changes !== 1) throw error('Não foi possível salvar os detalhes do pet.', 500);
+      }
+    }
+    db.exec('COMMIT');
+    return redirect(res, '/animais/' + id + (changed ? '?edicao=salva' : '?edicao=igual'));
+  } catch (failure) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    if (failure.status === 404) throw failure;
+    return petEditPage(res, user, id, form, failure.status || 500,
+      failure.status ? failure.message : 'Não foi possível salvar o cadastro. Tente novamente.');
+  }
+}
+
 function petDetail(pet) {
+  const age = pet.idade == null ? 'Não informada' :
+    `${pet.idade} ${pet.idade === 1 ? ({ dias: 'dia', meses: 'mês', anos: 'ano' })[pet.unidade] : pet.unidade} em ${day(pet.referencia)}`;
   const tutor = get('SELECT * FROM tutores WHERE id = ?', pet.tutor_id);
   return `<p><a href="/animais">Voltar aos pets</a></p>
     <section class="pet-card"><div><strong>Cadastro #${pet.id}</strong>
     <p>Tutor · ${tutor ? `<a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a>` : 'Vínculo não encontrado'}</p></div>
-    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></section>
+    <div class="pet-actions"><a class="button button-secondary" href="/animais/${pet.id}/editar">Editar cadastro</a>
+    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></div>
+    <div class="chart-meta">
+      <p>Espécie<br><strong>${esc(pet.especie || 'Não informada')}</strong></p>
+      <p>Raça<br><strong>${esc(pet.raca || 'Não informada')}</strong></p>
+      <p>Sexo<br><strong>${esc(pet.sexo || 'Não informado')}</strong></p>
+      <p>${pet.nascimento ? 'Nascimento' : 'Idade aproximada'}<br><strong>${esc(pet.nascimento ? day(pet.nascimento) : age)}</strong></p>
+    </div></section>
     <h2 class="section-heading">Histórico de exames</h2>
     ${animalHistory(pet.id).map(examCard).join('') || '<article class="empty">Nenhum exame registrado.</article>'}`;
 }
@@ -1228,6 +1349,19 @@ const correctionColumns = `id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERE
   corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
   data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL`;
 
+const detailsSchema = `CREATE TABLE animal_detalhes (
+  animal_id INTEGER PRIMARY KEY REFERENCES animais(id),
+  especie TEXT CHECK (length(especie) BETWEEN 1 AND 60),
+  raca TEXT CHECK (length(raca) BETWEEN 1 AND 100),
+  sexo TEXT CHECK (sexo IN ('Macho', 'Fêmea')),
+  nascimento TEXT,
+  idade INTEGER CHECK (idade IS NULL OR (typeof(idade) = 'integer' AND idade BETWEEN 0 AND 9007199254740991)),
+  unidade TEXT CHECK (unidade IN ('dias', 'meses', 'anos')),
+  referencia TEXT,
+  CHECK ((idade IS NULL AND unidade IS NULL AND referencia IS NULL)
+    OR (nascimento IS NULL AND idade IS NOT NULL AND unidade IS NOT NULL AND referencia IS NOT NULL))
+)`;
+
 function validateStructure() {
   const tables = new Map(all("SELECT name, sql FROM sqlite_schema WHERE type='table'")
     .map(({ name, sql }) => [name.toLowerCase(), sqlTokens(sql)]));
@@ -1241,6 +1375,7 @@ function validateStructure() {
   requireTable('arquivos', `CREATE TABLE arquivos (${fileColumns})`);
   requireTable('correcoes_baixa', `CREATE TABLE correcoes_baixa (${correctionColumns})`);
   requireTable('exame_identificacao', identitySchema);
+  requireTable('animal_detalhes', detailsSchema);
 
   // Some installations already had financial columns when the requesting vet
   // was introduced. Only the early four-column layout lacked both CHECKs.
@@ -1285,7 +1420,7 @@ function validateLinks() {
 }
 
 function migrateIdentities(version) {
-  if (version === 1) return;
+  if (version === 1 || version === 2) return;
   const tables = ['tutores', 'animais'];
   const existing = get("SELECT 1 FROM sqlite_schema WHERE name = 'exame_identificacao' COLLATE NOCASE");
   const revisions = tables.map(table => all(`PRAGMA table_info(${table})`)
@@ -1353,8 +1488,15 @@ try {
   const { user_version: version } = get('PRAGMA user_version');
   if (version === 0) initializePreviousSchema();
   migrateIdentities(version);
+  if (version < 2) {
+    if (get("SELECT 1 FROM sqlite_schema WHERE name = 'animal_detalhes' COLLATE NOCASE")) {
+      throw new MigrationError('Estrutura cadastral parcial em animal_detalhes.');
+    }
+    db.exec(detailsSchema);
+    db.exec('PRAGMA user_version = 2');
+  }
   validateStructure();
-  if (version === 1) validateOwners();
+  if (version >= 1) validateOwners();
   validateLinks();
   ensureLookup('animais', 'tutor_id');
   ensureLookup('exames', 'animal');
@@ -1550,10 +1692,27 @@ createServer(async (req, res) => {
       if (url.search) throw error('Envie os dados do pet somente pelo formulário.');
       return await createPet(req, res, session, user);
     }
+    const petEditPath = path.match(/^\/animais\/(\d+)\/editar$/);
+    if (user === 'admin' && petEditPath) {
+      const id = idValue(petEditPath[1]);
+      if (req.method === 'POST') {
+        if (url.search) throw error('Envie os dados somente pelo formulário.');
+        return await editPet(req, res, id, user);
+      }
+      if (req.method === 'GET') {
+        const pet = petProfile(id);
+        const values = new URLSearchParams({ nome: pet.nome, revisao: String(pet.cadastro_revisao) });
+        for (const key of petFields) values.set(key, pet[key] ?? '');
+        return petEditPage(res, user, id, values);
+      }
+    }
     const animalPath = path.match(/^\/animais\/(\d+)$/);
     if (animalPath && user === 'admin' && req.method === 'GET') {
-      const pet = findPet(idValue(animalPath[1]));
-      return send(res, 200, page(pet.nome, petDetail(pet), user, { active: 'pets' }));
+      const pet = petProfile(idValue(animalPath[1]));
+      const result = url.searchParams.get('edicao');
+      const notice = result === 'salva' ? '<p role="status">Cadastro atualizado com sucesso.</p>'
+        : result === 'igual' ? '<p role="status">Nenhuma alteração necessária.</p>' : '';
+      return send(res, 200, page(pet.nome, notice + petDetail(pet), user, { active: 'pets' }));
     }
     const filePath = path.match(/^\/arquivos\/(\d+)$/);
     if (filePath && req.method === 'GET') {
