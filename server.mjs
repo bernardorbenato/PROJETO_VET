@@ -128,117 +128,154 @@ async function saveRequestingVet(req, res, id) {
   redirect(res, '/exames/' + id + '#veterinario-solicitante');
 }
 
-function page(title, body, user, { access = false, active = '', action = '' } = {}) {
+const iconPaths = {
+  pets: 'M8 10.8c2-3 6-3 8 0l3 4.4c2.1 3.1-.7 6.4-4.1 5l-1.2-.5a4.5 4.5 0 0 0-3.4 0l-1.2.5c-3.4 1.4-6.2-1.9-4.1-5z M3.4 7.8c-2.6 1 .1 6 2 4.5s.1-5.2-2-4.5z M8 2.6c-2.7.5-1.7 6.2.8 5.4s1.7-5.9-.8-5.4z M16 2.6c2.7.5 1.7 6.2-.8 5.4s-1.7-5.9.8-5.4z M20.6 7.8c2.6 1-.1 6-2 4.5s-.1-5.2 2-4.5z',
+  exams: 'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 2h6v5H9z M8 12h8 M8 16h5',
+  tutors: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+  finance: 'M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1 0-4 M21 12h-5a2.5 2.5 0 0 0 0 5h5z',
+  ultrasound: 'M2 12h5l3-8 4 16 3-8h5',
+  xray: 'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8'
+};
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${iconPaths[name]}"/></svg>`;
+}
+
+function page(title, body, user, { access = false, active = 'exams', action = '' } = {}) {
   const navigation = user === 'admin'
     ? [['/', 'Exames', 'exams'], ['/animais', 'Pets', 'pets'], ['/tutores', 'Tutores', 'tutors'], ['/financeiro', 'Financeiro', 'finance']]
     : [['/', 'Exames', 'exams']];
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${esc(title)} | Portal de Exames</title>
+  <title>${access ? 'Entrar | Portal de Exames' : (navigation.find(item => item[2] === active)?.[1] ?? 'Portal de Exames') + ' | Animagem'}</title>
+  <meta name="description" content="Animagem · Portal de exames veterinários">
   <style>
     :root {
       color-scheme: light;
-      --ink: #152e2a;
-      --muted: #4d645e;
-      --brand: #10604f;
-      --deep: #0c362e;
-      --paper: #f3f6f3;
-      --line: #d8e4de;
-      --shadow: 0 2px 4px #0c362e09, 0 12px 28px #0c362e08;
+      --ink: #292431;
+      --muted: #62586f;
+      --brand: #7129a5;
+      --deep: #400963;
+      --accent: #b85cdb;
+      --paper: #f4f1f7;
+      --surface: #fff;
+      --soft: #f2e8fc;
+      --line: #e2dbea;
+      --edge: #897696;
+      --success: #18583f;
+      --positive: #e2f5ec;
+      --warning: #79420b;
+      --pending: #fff1d6;
+      --danger: #92203d;
+      --shadow: 0 2px 4px #40096306, 0 6px 18px #40096306;
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
     a { color: var(--brand); text-underline-offset: 3px; font-weight: 600; }
-    :focus-visible { outline: 3px solid #268e79; outline-offset: 3px; }
-    .site-header { background: var(--deep); color: #fff; }
-    .header-inner { max-width: 1200px; min-height: 76px; margin: auto; padding: 12px 32px; display: flex; align-items: center; gap: 32px; }
-    .brand { display: inline-flex; align-items: center; gap: 11px; color: inherit; text-decoration: none; font-size: 17px; font-weight: 750; }
-    .brand-mark { display: grid; place-items: center; flex: none; color: var(--deep); background: #c4e9d9; border-radius: 12px; }
-    .brand-mark { width: 38px; height: 38px; font-size: 25px; line-height: 1; }
-    .site-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-    .site-nav a { padding: 10px 12px; border-radius: 8px; color: #d0e7df; text-decoration: none; font-size: 14px; }
-    .site-nav a:hover, .site-nav a[aria-current] { color: #fff; background: #ffffff1c; }
-    .account { min-width: 0; margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 14px; }
+    :focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+    .site-header { background: linear-gradient(105deg, var(--deep), #592182 65%, #63208d); color: white; }
+    .site-header :focus-visible { outline-color: white; }
+    .skip { position: absolute; top: -8rem; left: 8px; background: white; padding: 10px; z-index: 1; }
+    .skip:focus { top: 8px; }
+    .header-inner, main { max-width: 1184px; margin: auto; padding-inline: 32px; }
+    .header-inner { min-height: 80px; padding-block: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 40px; }
+    .brand, .site-nav a, .account { display: flex; align-items: center; gap: 9px; }
+    .brand { color: inherit; text-decoration: none; font-size: 1.42rem; letter-spacing: -.035em; font-weight: 700; }
+    .icon { width: 1.22em; height: 1.22em; flex: none; }
+    .brand .icon { fill: currentColor; stroke-width: .7; color: #ecd2ff; width: 34px; height: 34px; transform: rotate(-12deg); }
+    .site-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+    .site-nav a { min-height: 44px; padding: 9px 14px; border-radius: 10px; color: #f5edff; text-decoration: none; font-size: .95rem; }
+    .site-nav a:hover, .account button:hover { background: #ffffff21; }
+    .site-nav a[aria-current] { color: var(--deep); background: white; font-weight: 700; }
+    .account { min-width: 0; margin-left: auto; font-size: .92rem; gap: 16px; }
     .account span { min-width: 0; overflow-wrap: anywhere; }
-    .account button { padding-inline: 14px; background: #ffffff12; border-color: #ffffff55; }
-    .account button:hover { background: #ffffff2c; }
-    main { max-width: 1200px; margin: auto; padding: 36px 32px 64px; }
+    .account button { padding-inline: 16px; background: transparent; border-color: #dcb7ef; box-shadow: none; }
+    main { padding-block: 36px 60px; }
+    .portal { font-variant-numeric: tabular-nums slashed-zero; overflow-wrap: anywhere; }
+    .portal :is(h1,h2,h3) { color: var(--deep); text-wrap: pretty; }
     h1, h2, h3 { line-height: 1.2; overflow-wrap: anywhere; }
-    h1 { margin: 0; font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -.038em; }
-    h2 { margin: 0 0 14px; font-size: 1.25rem; letter-spacing: -.017em; }
-    h3 { font-size: 1.04rem; }
+    h1 { margin: 0; font-size: clamp(2rem, 3vw, 2.45rem); letter-spacing: -.035em; }
+    h2 { margin: 0 0 14px; font-size: 1.24rem; letter-spacing: -.017em; }
+    h3 { margin: 20px 0 8px; font-size: 1.07rem; }
     p { overflow-wrap: anywhere; }
-    .page-heading { margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
-    section, article { min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin: 16px 0; box-shadow: var(--shadow); }
+    .page-heading, .pet-card, .pet-actions, .chart-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .page-heading { margin-bottom: 24px; justify-content: space-between; }
+    .page-heading .button::before { content: ""; width: 14px; height: 14px; background: linear-gradient(currentColor 0 0) center/100% 2px no-repeat, linear-gradient(currentColor 0 0) center/2px 100% no-repeat; }
+    section, article { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; margin: 16px 0; box-shadow: var(--shadow); }
     section article { box-shadow: none; }
     section > :first-child, article > :first-child { margin-top: 0; }
     section > :last-child, article > :last-child { margin-bottom: 0; }
-    label { display: grid; gap: 6px; font-weight: 650; margin: 0 0 16px; }
+    .portal :is(h2,h3) + p { margin-top: 6px; }
+    .portal section:has(> .chart-heading), .portal .pet-form { border-top: 4px solid var(--accent); }
+    label { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; font-weight: 650; margin: 0 0 16px; }
     input, select, textarea, button, .button { font: inherit; border-radius: 9px; min-height: 44px; }
-    input, select, textarea { width: 100%; min-width: 0; border: 1px solid #8da9a0; background: #fcfefd; color: inherit; padding: 9px 12px; }
+    input, select, textarea { width: 100%; min-width: 0; max-width: 100%; border: 1px solid var(--edge); background: white; color: inherit; padding: 10px 12px; font-weight: 400; }
+    .portal input::placeholder { color: var(--muted); opacity: 1; }
     input[readonly] { background: var(--paper); }
     textarea { min-height: 98px; resize: vertical; }
     input[type=file] { padding: 6px; }
-    input::file-selector-button { margin-right: 8px; padding: 6px 10px; border: 0; border-radius: 5px; color: var(--deep); background: #e3efe9; font: inherit; cursor: pointer; }
+    input::file-selector-button { margin-right: 8px; padding: 6px 10px; border: 0; border-radius: 5px; color: var(--deep); background: var(--soft); font: inherit; cursor: pointer; }
     fieldset { min-width: 0; margin: 0 0 18px; padding: 14px 16px 0; border: 1px solid var(--line); border-radius: 12px; }
-    legend { padding: 0 6px; color: var(--muted); font-weight: 650; }
-    button, .button { display: inline-flex; align-items: center; justify-content: center; padding: 9px 16px; border: 1px solid transparent; background: var(--brand); color: #fff; text-decoration: none; cursor: pointer; font-weight: 700; }
+    legend { padding: 0 6px; color: var(--deep); font-weight: 650; }
+    button, .button { display: inline-flex; align-items: center; justify-content: center; padding: 9px 16px; border: 1px solid transparent; background: var(--brand); color: white; text-decoration: none; cursor: pointer; font-weight: 700; }
+    .portal :is(.button,button) { font-size: .94rem; gap: 8px; text-align: center; max-width: 100%; overflow-wrap: anywhere; box-shadow: 0 2px 4px #40096310; }
     button:hover, .button:hover { background: var(--deep); }
-    button:disabled { background: #e7eeea; color: #4d645e; cursor: default; }
-    .button-secondary, .finance-filter button[formaction] { color: var(--brand); background: #fff; border-color: #a8c6bc; }
-    .button-secondary:hover, .finance-filter button[formaction]:hover { color: var(--deep); background: #e7f3ed; }
-    .pet-card, .pet-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-    .pet-card { justify-content: space-between; margin: 12px 0; overflow-wrap: anywhere; }
-    .tutor-row, .exam-form .full-width { overflow-wrap: anywhere; }
-    .pet-card h2 { margin-bottom: 5px; }
+    button:disabled { background: #ede9f1; color: var(--muted); cursor: default; }
+    .button-secondary, .finance-filter button[formaction] { color: var(--brand); background: white; border-color: #9463b2; }
+    .button-secondary:hover, .finance-filter button[formaction]:hover { color: var(--deep); background: var(--soft); }
+    .pet-card { justify-content: space-between; margin: 14px 0; }
+    .pet-card > div, .exam-copy { min-width: 0; }
+    .pet-card h2, .pet-card h3 { margin: 0 0 4px; }
     .pet-card p { margin: 4px 0 0; }
-    .pet-id { color: var(--muted); font-size: .86rem; font-weight: 500; }
-    .pet-form { max-width: 640px; overflow-wrap: anywhere; }
-    .pet-form select, .exam-form select { max-width: 100%; }
-    .pet-form label, .exam-form label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
-    .form-error { color: #92203d; font-weight: 600; }
-    @media (max-width: 540px) {
-      .pet-actions { gap: 8px; width: 100%; }
-      .pet-actions .button { flex: 1 1 auto; padding-inline: 10px; font-size: .9rem; }
-      .site-nav.admin-nav { gap: 0; }
-      .site-nav.admin-nav a { padding-inline: 8px; }
-    }
-    .exam-card { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 18px; margin: 10px 0; }
-    .exam-copy { min-width: 0; overflow-wrap: anywhere; }
-    .exam-name { display: block; font-size: 1.12rem; }
-    .exam-type { display: block; color: var(--brand); font-size: .81rem; font-weight: 700; }
-    .exam-card .muted { margin-top: 2px; font-size: .88rem; }
-    .status { display: inline-flex; align-items: center; gap: 7px; justify-self: start; border-radius: 20px; padding: 5px 10px; background: #e3f3e9; color: #215a3c; font-size: .82rem; font-weight: 700; }
+    .pet-id, .section-heading span { display: inline-block; margin-left: 6px; padding: 2px 9px; border-radius: 20px; background: var(--soft); color: var(--brand); font-size: .84rem; font-weight: 650; vertical-align: middle; }
+    .pet-form { max-width: 640px; }
+    .pet-form > p:first-child { color: var(--muted); font-weight: 600; }
+    .form-error, .portal [role=status] { padding: 12px 16px; border-radius: 10px; font-weight: 600; border-inline-start: 4px solid currentColor; }
+    .form-error { color: var(--danger); background: #fff0f3; }
+    .portal [role=status] { background: var(--positive); color: var(--success); }
+    .tutor-row { margin: 10px 0; padding: 18px 22px; color: var(--muted); }
+    .tutor-row a { font-size: 1.06rem; }
+    .exam-card { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 24px; padding: 18px 22px; margin: 12px 0; }
+    .exam-card:focus-within, .pet-card:focus-within, .tutor-row:focus-within { border-color: var(--brand); }
+    .exam-copy, .pet-summary { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: 16px; align-items: center; }
+    .exam-copy .icon, .pet-summary .icon { grid-row: 1 / 4; width: 50px; height: 50px; padding: 12px; color: var(--brand); background: var(--soft); border-radius: 14px; }
+    .exam-name { font-size: 1.18rem; line-height: 1.4; }
+    .exam-type { color: var(--brand); font-size: .83rem; font-weight: 700; }
+    .exam-card .muted { margin-top: 2px; font-size: .91rem; }
+    .status { display: inline-flex; align-items: center; gap: 7px; justify-self: start; border-radius: 20px; padding: 6px 12px; background: var(--positive); color: var(--success); font-size: .85rem; font-weight: 650; }
     .status::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
-    .status-pending { background: #fff0d6; color: #74471b; }
-    .section-heading { margin: 27px 0 9px; }
-    .section-heading span { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 20px; background: #e2ede7; color: var(--muted); font-size: .8rem; vertical-align: middle; }
-    .empty { border-style: dashed; color: var(--muted); box-shadow: none; }
+    .status-pending { background: var(--pending); color: var(--warning); }
+    .section-heading { margin: 30px 0 14px; }
+    .empty { border: 1px dashed var(--edge); color: var(--muted); box-shadow: none; }
     .muted { color: var(--muted); }
-    .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
-    table { width: 100%; min-width: 680px; border-collapse: collapse; }
-    th, td { text-align: left; vertical-align: top; padding: 12px; border-bottom: 1px solid var(--line); }
-    th { color: var(--muted); background: #eff5f1; font-size: .85rem; }
+    .table-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+    table { width: 100%; min-width: 850px; border-collapse: collapse; font-size: .94rem; }
+    th, td { text-align: left; vertical-align: middle; padding: 14px; border-bottom: 1px solid var(--line); }
+    th { color: var(--deep); background: var(--soft); font-size: .88rem; }
+    td { max-width: 18rem; }
+    td:nth-child(2), td:nth-child(6) { white-space: nowrap; }
+    td:nth-child(6), th:nth-child(6) { text-align: right; font-weight: 650; }
+    tbody tr:nth-child(even) { background: #faf8fc; }
+    tbody tr:focus-within, tbody tr:hover { background: var(--paper); }
     tr:last-child td { border-bottom: 0; }
     td label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
     input[type=checkbox] { width: 22px; min-height: 0; height: 22px; flex: none; accent-color: var(--brand); }
-    .finance-filter { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-    .finance-filter label { flex: 1 1 180px; margin: 0; }
-    .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
-    .metric { padding: 14px 16px; margin: 0; background: #edf4ef; border-radius: 12px; font-size: clamp(1.1rem, 2.5vw, 1.7rem); font-weight: 750; letter-spacing: -.03em; }
-    .metric strong { display: block; margin-bottom: 3px; color: var(--muted); font-size: .9rem; font-weight: 650; letter-spacing: normal; }
-    .metric-received { background: #e4f3e9; }
-    .metric-open { background: #fff2dd; }
-    .chart-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-    .chart-heading h2 { margin: 0; }
-    .chart-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-    .chart-meta p { margin: 0; padding: 11px 14px; background: var(--paper); border-radius: 10px; min-width: 0; }
-    .exam-form, .quick-registration { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
-    .exam-form label, .exam-form fieldset { margin: 0; }
+    .finance-filter, .tutor-search { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+    .finance-filter label, .tutor-search label { flex: 1 1 190px; margin: 0; }
+    .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 20px 0; }
+    .metric { padding: 17px 20px; margin: 0; background: var(--soft); color: var(--deep); border-radius: 12px; font-size: clamp(1.25rem, 2.3vw, 1.7rem); font-weight: 700; letter-spacing: -.02em; }
+    .metric strong { display: block; margin-bottom: 4px; font-size: .92rem; font-weight: 650; letter-spacing: normal; }
+    .metric-received { background: var(--positive); color: var(--success); }
+    .metric-open { background: var(--pending); color: var(--warning); }
+    .chart-heading { justify-content: space-between; margin-bottom: 18px; }
+    .chart-heading h2 { margin: 0; font-size: 1.4rem; }
+    .finance-confirm p { align-self: center; margin: 0; color: var(--muted); font-size: .94rem; }
+    .chart-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .chart-meta p { margin: 0; padding: 12px 16px; background: var(--paper); border-radius: 10px; min-width: 0; }
+    .exam-form, .quick-registration, #novo-tutor form, .finance-confirm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
+    .exam-form label, .exam-form fieldset, #novo-tutor label, .finance-confirm label { margin: 0; }
     .exam-form .full-width { grid-column: 1 / -1; }
-    .exam-form button { justify-self: start; }
+    .exam-form button, #novo-tutor button, #financeiro button { justify-self: start; }
     .quick-registration { padding-bottom: 14px; }
-    [role=status] { padding: 12px 16px; border: 1px solid #a8c6bc; border-radius: 10px; background: #e4f3e9; color: #215a3c; }
     .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
     .images img { display: block; width: 100%; height: auto; max-height: 360px; object-fit: contain; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
     .access {
@@ -281,27 +318,50 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
       .access-form header { margin-bottom: 18px; }
       .access-form label { margin-bottom: 14px; gap: 6px; }
     }
-    @media (max-width: 760px) {
-      .header-inner { gap: 8px 16px; padding-inline: 20px; flex-wrap: wrap; }
+    @media (max-width: 960px) {
+      .header-inner { gap: 12px; padding-inline: 22px; }
       .site-nav { order: 3; flex-basis: 100%; }
-      main { padding: 26px 20px 48px; }
+      main { padding: 26px 22px 48px; }
+      .exam-card { gap: 14px; }
     }
-    @media (max-width: 540px) {
-      .header-inner { padding-inline: 14px; }
-      .brand { font-size: .95rem; gap: 8px; }
-      .brand-mark { width: 31px; height: 31px; }
-      .account { gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
-      .account button { padding-inline: 10px; }
+    @media (max-width: 720px) {
+      .header-inner { padding: 12px 14px; }
+      .brand { font-size: 1.19rem; gap: 6px; }
+      .brand .icon { width: 28px; height: 28px; }
+      .account { gap: 9px; flex-wrap: wrap; justify-content: flex-end; font-size: .85rem; }
+      .account button { padding-inline: 11px; }
+      .site-nav.admin-nav { display: grid; grid-template-columns: repeat(4, auto); }
+      .site-nav a { justify-content: center; font-size: .86rem; padding-inline: 6px; }
+      .site-nav .icon { display: none; }
       main { padding-inline: 14px; }
-      section, article { padding: 16px; }
-      .exam-card { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+      .page-heading { margin-bottom: 20px; }
+      .portal h1 { font-size: 1.8rem; }
+      .portal h2 { font-size: 1.15rem; }
+      section, article, .exam-card { padding: 16px; }
+      .pet-actions { gap: 9px; width: 100%; }
+      .pet-actions :is(.button,button) { flex: 1 1 auto; padding-inline: 10px; font-size: .9rem; }
+      .exam-card { grid-template-columns: minmax(0,1fr) auto; gap: 14px 6px; }
       .exam-copy { grid-column: 1 / -1; }
-      .exam-card .button { padding-inline: 10px; font-size: .85rem; }
-      .metrics, .chart-meta, .exam-form, .quick-registration { grid-template-columns: 1fr; }
+      .exam-card .button { padding-inline: 10px; font-size: .86rem; }
+      .exam-card .status { font-size: .8rem; padding-inline: 9px; }
+      .exam-copy, .pet-summary { column-gap: 12px; }
+      .exam-copy .icon, .pet-summary .icon { width: 42px; height: 42px; padding: 10px; }
+      .metrics, .chart-meta, .exam-form, .quick-registration, #novo-tutor form, .finance-confirm { grid-template-columns: minmax(0,1fr); }
+      .metrics { gap: 8px; }
+      .metric { padding: 12px 14px; }
     }
-    @media (max-width: 370px) {
-      .exam-card { grid-template-columns: 1fr; }
+    @media (max-width: 380px) {
+      .site-nav.admin-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .exam-card { grid-template-columns: minmax(0,1fr); }
       .exam-card .button { justify-self: start; }
+      .exam-copy .icon, .pet-summary .icon { display: none; }
+      .exam-copy, .pet-summary { grid-template-columns: minmax(0,1fr); }
+    }
+    @media (max-width: 280px) {
+      .site-nav.admin-nav { grid-template-columns: minmax(0,1fr); }
+      .account { margin-left: 0; }
+      .portal .button, .portal button { padding-inline: 6px; }
+      .portal section, .portal article { padding: 10px; }
     }
   </style>
   </head><body${access ? ' style="background: #f4f1f7"' : ''}>
@@ -310,13 +370,13 @@ function page(title, body, user, { access = false, active = '', action = '' } = 
         ? '<img class="access-mark" src="/marca/animagem.jpeg" alt="Animagem — Diagnóstico por imagem veterinário" width="1600" height="1600">'
         : '<strong class="access-name">Animagem</strong>'}</div>
       <div class="access-form">${body}</div>
-    </section></main>` : `<header class="site-header"><div class="header-inner">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">+</span>Portal de Exames</a>
+    </section></main>` : `<a class="skip" href="#conteudo">Pular para o conteúdo</a><header class="site-header"><div class="header-inner">
+      <a class="brand" href="/">${icon('pets')}Animagem</a>
       ${user ? `<nav class="site-nav${user === 'admin' ? ' admin-nav' : ''}" aria-label="Menu principal">${navigation.map(([href, label, item]) =>
-        `<a href="${href}"${active === item ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+        `<a href="${href}"${active === item ? ' aria-current="page"' : ''}>${icon(item)}${label}</a>`).join('')}</nav>
       <form class="account" method="post" action="/sair"><span>${esc(accounts.get(user))}</span><button>Sair</button></form>` : ''}
     </div></header>
-    <main><div class="page-heading"><h1>${esc(title)}</h1>${action}</div>${body}</main>`}
+    <main class="portal" id="conteudo" tabindex="-1"><div class="page-heading"><h1>${esc(title)}</h1>${action}</div>${body}</main>`}
   </body></html>`;
 }
 
@@ -412,7 +472,7 @@ function financialSection(exam) {
     <input type="hidden" name="baixa_id" value="${esc(exam.baixa_id)}">
     <label>Motivo da correção<textarea name="motivo" maxlength="1000" required></textarea></label>
     <p>O exame voltará a Em aberto, mantendo a data de realização e o valor acordado. A correção ficará no histórico.</p>
-    <button>Desfazer baixa deste exame</button></form>` : `<form method="post" action="/exames/${exam.id}/conferir-financeiro">
+    <button>Desfazer baixa deste exame</button></form>` : `<form class="finance-confirm" method="post" action="/exames/${exam.id}/conferir-financeiro">
     <input type="hidden" name="revisao" value="${exam.financeiro_revisao}">
     <label>Data de realização<input type="date" name="data_exame" value="${esc(exam.data_exame ?? '')}" required></label>
     <label>Valor acordado (R$)<input name="valor" inputmode="decimal" maxlength="12" placeholder="150,00" value="${exam.valor_centavos == null ? '' : (exam.valor_centavos / 100).toFixed(2).replace('.', ',')}" required></label>
@@ -630,7 +690,7 @@ function financePage(params) {
     <p class="muted">Os totais seguem a data de realização do exame, mesmo quando a baixa foi registrada em outro mês.</p></section>
     <section><h2>Exames do mês selecionado</h2>${exams.length ? `<form method="post" action="/financeiro/baixar">
     <input type="hidden" name="clinica" value="${clinic}"><input type="hidden" name="mes" value="${month}">
-    <div class="table-scroll"><table><thead><tr><th>Baixa</th><th>Realização</th><th>Animal</th><th>Tutor</th><th>Tipo</th><th>Valor</th><th>Situação</th></tr></thead>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Exames do mês selecionado"><table><thead><tr><th>Baixa</th><th>Realização</th><th>Animal</th><th>Tutor</th><th>Tipo</th><th>Valor</th><th>Situação</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
     <p>Confira os exames selecionados. A baixa quita o valor integral de cada exame marcado.</p>
     <button ${exams.some(exam => exam.financeiro_situacao === 'em_aberto') ? '' : 'disabled'}>Dar baixa nos selecionados</button></form>`
@@ -683,7 +743,7 @@ function examStatus(exam) {
 }
 
 function examCard(exam) {
-  return `<article class="exam-card"><div class="exam-copy"><span class="exam-type">${esc(exam.tipo)}</span>
+  return `<article class="exam-card"><div class="exam-copy">${icon(exam.tipo === 'Raio-X' ? 'xray' : 'ultrasound')}<span class="exam-type">${esc(exam.tipo)}</span>
     <strong class="exam-name">${esc(exam.nome)}</strong>
     <div class="muted">${esc(exam.tutor)} · Pedido em ${formatDate(exam.criado)}</div></div>
     ${examStatus(exam)}
@@ -752,7 +812,7 @@ function petList() {
     <p>Escolha um tutor e cadastre o primeiro pet sem precisar registrar um exame.</p>
     </article>`;
   return pets.map(pet => `<article class="pet-card">
-    <div><h2><a href="/animais/${pet.id}">${esc(pet.nome)}</a> <span class="pet-id">#${pet.id}</span></h2>
+    <div class="pet-summary">${icon('pets')}<h2><a href="/animais/${pet.id}">${esc(pet.nome)}</a> <span class="pet-id">#${pet.id}</span></h2>
     <div class="muted">Tutor · ${pet.tutor_id
       ? `<a href="/tutores/${pet.tutor_id}">${esc(pet.responsavel)}</a>` : 'Vínculo não encontrado'}</div></div>
     <div class="pet-actions"><a class="button button-secondary" href="/animais/${pet.id}">Abrir ficha</a>
@@ -952,7 +1012,7 @@ function tutorList(params, form = new URLSearchParams(), message = '') {
   const query = input(params, 'busca', 100).toLowerCase();
   const tutors = all('SELECT * FROM tutores ORDER BY nome, id').filter(tutor =>
     tutor.nome.toLowerCase().includes(query) || tutor.telefone.includes(query));
-  return `<section><form action="/tutores"><label>Buscar por nome ou telefone
+  return `<section><form class="tutor-search" action="/tutores"><label>Buscar por nome ou telefone
     <input name="busca" value="${esc(query)}"></label><button>Buscar</button></form></section>
     <section id="novo-tutor"><h2>Novo tutor</h2>${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}<form method="post" action="/tutores">
     <label>Nome<input name="nome" maxlength="100" value="${esc(input(form, 'nome', 100))}" required></label>
@@ -1507,6 +1567,6 @@ createServer(async (req, res) => {
       return send(res, failure.status, loginPage(failure.message));
     }
     if (!failure.status) console.error(failure);
-    send(res, failure.status || 500, page('Não foi possível concluir', `<p>${esc(failure.status ? failure.message : 'Erro interno.')}</p><a href="/">Voltar aos exames</a>`, user));
+    send(res, failure.status || 500, page('Não foi possível concluir', `<p class="form-error" role="alert">${esc(failure.status ? failure.message : 'Erro interno.')}</p><a href="/">Voltar aos exames</a>`, user));
   }
 }).listen(port, host, () => console.log(pilot ? `Portal piloto disponível em ${publicOrigin}` : `Portal de teste disponível em http://${host}:${port}`));

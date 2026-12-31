@@ -23,6 +23,12 @@ A tela de entrada funciona sem o arquivo comercial. Para usar a marca em outro c
 
 Reinicie o servidor após instalar, trocar ou remover o arquivo. Somente em modo `demo` com `VET_TEST_HOST` igual a `127.0.0.1` (padrão), a rota `GET /marca/animagem.jpeg` entrega a imagem local antes da autenticação. Qualquer usuário com acesso a esse servidor local pode visualizar a marca. O piloto, outros endereços e instalações sem um JPEG disponível exibem o nome Animagem em texto.
 
+### Interface interna da Animagem
+
+A navegação destaca a seção ativa. Use **Tab** para revelar **Pular para o conteúdo** e **Enter** para avançar até a área principal. No Financeiro, quando a tabela for mais larga que a tela, coloque o foco na região **Exames do mês selecionado** e use as setas horizontais. Em telas sensíveis ao toque, deslize dentro da tabela.
+
+Os títulos das abas mostram apenas a área do portal. As páginas internas usam a identidade roxa mesmo sem a imagem comercial do login. As mensagens de sucesso, pendência e erro incluem texto além da cor.
+
 ### Testes automatizados
 
 Depois de instalar as dependências, execute na mesma raiz:

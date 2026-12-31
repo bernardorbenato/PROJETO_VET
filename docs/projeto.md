@@ -45,7 +45,13 @@ A suíte passou de 61 para 63 testes. As duas regressões adicionais confirmam q
 
 ### Identidade visual do login (RF01)
 
-A tela de entrada usa a [marca local opcional](../README.md#marca-local-da-animagem), com alternativa em texto. A alteração visual se limita ao acesso e às mensagens de autenticação. A avaliação da cliente está pendente. O arquivo comercial fica fora da distribuição pública.
+A tela de entrada usa a [marca local opcional](../README.md#marca-local-da-animagem), com alternativa em texto. A primeira etapa visual abrangeu o acesso e as mensagens de autenticação. A avaliação da cliente está pendente. O arquivo comercial fica fora da distribuição pública.
+
+### Harmonização visual (RF01-B)
+
+A função `page()` centraliza as cores, o foco e os componentes visuais compartilhados pelos perfis. A interface interna usa roxo profundo e principal, lilás para detalhes, lavanda, branco e grafite. A navegação indica a área ativa, os cartões identificam as modalidades em texto e a tabela financeira tem rolagem interna acessível pelo teclado. O login mantém sua composição, e a mudança se limita à interface HTML. Os PDFs permanecem com a apresentação anterior.
+
+A validação em navegador com dados fictícios inclui contraste da paleta, teclado e larguras reduzidas equivalentes a zoom de 200%. A confirmação em aparelhos físicos e a avaliação pela cliente permanecem pendentes.
 
 ### Pets e Tutores (RF02, Fase 02-A)
 
