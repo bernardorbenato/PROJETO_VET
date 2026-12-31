@@ -961,11 +961,71 @@ function tutorList(params, form = new URLSearchParams(), message = '') {
     ${tutors.map(tutor => `<article class="tutor-row"><a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a> · ${esc(tutor.telefone)}</article>`).join('') || '<p>Nenhum tutor encontrado.</p>'}`;
 }
 
+function tutorEditPage(res, user, id, values, status = 200, message = '') {
+  const path = '/tutores/' + id;
+  const value = key => typeof values.get(key) === 'string' ? esc(values.get(key)) : '';
+  const body = `<section class="pet-form">
+    <p>Cadastro #${id}</p>
+    ${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    ${status === 409 ? `<p><a href="${path}/editar">Recarregar cadastro atualizado</a></p>` : ''}
+    <form method="post" action="${path}/editar">
+      <input type="hidden" name="revisao" value="${value('revisao')}">
+      <label>Nome<input name="nome" maxlength="100" required value="${value('nome')}"></label>
+      <label>Telefone<input type="tel" name="telefone" maxlength="30" required value="${value('telefone')}"></label>
+      <div class="pet-actions"><button>Salvar alterações</button>
+        <a class="button button-secondary" href="${path}">Cancelar</a></div>
+    </form></section>`;
+  return send(res, status, page('Editar cadastro do tutor', body, user, { active: 'tutors' }));
+}
+
+async function editTutor(req, res, id, user) {
+  const form = await formData(req);
+  const stale = () => error('Este cadastro mudou. Recarregue os dados antes de salvar novamente.', 409);
+  try {
+    if ([...form.keys()].some(key => !['nome', 'telefone', 'revisao'].includes(key))) {
+      throw error('Envie somente os dados do formulário de edição.');
+    }
+    const name = field(form, 'nome', 100, 'Nome do tutor');
+    const phone = field(form, 'telefone', 30, 'Telefone');
+    if (!name || !phone) throw error('Informe o nome e o telefone do tutor.');
+    if (/[\u0000-\u001f\u007f]/.test(name + phone)) throw error('Use uma única linha para cada campo.');
+    const revision = form.get('revisao');
+    if (form.getAll('revisao').length !== 1 || !/^(0|[1-9]\d*)$/.test(revision) ||
+        !Number.isSafeInteger(Number(revision))) throw stale();
+
+    db.exec('BEGIN IMMEDIATE');
+    const tutor = findTutor(id);
+    if (tutor.cadastro_revisao !== Number(revision)) throw stale();
+    const changed = tutor.nome !== name || tutor.telefone !== phone;
+    if (changed) {
+      if (get('SELECT 1 FROM tutores WHERE nome = ? AND telefone = ? AND id <> ?', name, phone, id)) {
+        throw error('Outro tutor já tem esse nome e telefone. Confira os dados antes de salvar.', 409);
+      }
+      if (!Number.isSafeInteger(tutor.cadastro_revisao + 1)) throw error('Limite de revisões atingido.', 409);
+      const updated = run(`UPDATE tutores SET nome = ?, telefone = ?, cadastro_revisao = cadastro_revisao + 1
+        WHERE id = ? AND cadastro_revisao = ?`, name, phone, id, tutor.cadastro_revisao);
+      if (updated.changes !== 1) throw stale();
+      run('UPDATE animais SET tutor = ?, telefone = ? WHERE tutor_id = ?', name, phone, id);
+      if (get('SELECT 1 FROM animais WHERE tutor_id = ? AND (tutor IS NOT ? OR telefone IS NOT ?)', id, name, phone)) {
+        throw error('Não foi possível atualizar os pets vinculados. Nenhuma alteração foi salva.', 500);
+      }
+    }
+    db.exec('COMMIT');
+    return redirect(res, '/tutores/' + id + (changed ? '?edicao=salva' : '?edicao=igual'));
+  } catch (failure) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    if (failure.status === 404) throw failure;
+    return tutorEditPage(res, user, id, form, failure.status || 500,
+      failure.status ? failure.message : 'Não foi possível salvar o cadastro. Tente novamente.');
+  }
+}
+
 function tutorDetail(tutor) {
   const animals = all('SELECT * FROM animais WHERE tutor_id = ? ORDER BY nome, id', tutor.id);
   return `<p><a href="/tutores">Voltar aos tutores</a></p>
     <p>Telefone · ${esc(tutor.telefone)}</p>
-    <div class="pet-actions"><a class="button" href="/animais/novo?tutor=${tutor.id}">Adicionar pet</a>
+    <div class="pet-actions"><a class="button button-secondary" href="/tutores/${tutor.id}/editar">Editar cadastro</a>
+    <a class="button" href="/animais/novo?tutor=${tutor.id}">Adicionar pet</a>
     <a class="button button-secondary" href="/novo?tutor=${tutor.id}">Registrar exame</a></div>
     <h2 class="section-heading">Animais do tutor</h2>${animals.map(animal => `<section>
     <div class="pet-card"><h3><a href="/animais/${animal.id}">${petLabel(animal)}</a></h3>
@@ -1395,9 +1455,26 @@ createServer(async (req, res) => {
     if (user === 'admin' && path === '/tutores' && req.method === 'GET') {
       return send(res, 200, page('Tutores', tutorList(url.searchParams), user, { active: 'tutors' }));
     }
+    const editPath = path.match(/^\/tutores\/(\d+)\/editar$/);
+    if (user === 'admin' && editPath) {
+      const id = idValue(editPath[1]);
+      if (req.method === 'POST') {
+        if (url.search) throw error('Envie os dados somente pelo formulário.');
+        return await editTutor(req, res, id, user);
+      }
+      if (req.method === 'GET') {
+        const tutor = findTutor(id);
+        return tutorEditPage(res, user, id, new URLSearchParams({
+          nome: tutor.nome, telefone: tutor.telefone, revisao: String(tutor.cadastro_revisao)
+        }));
+      }
+    }
     if (user === 'admin' && tutorPath && req.method === 'GET') {
       const tutor = findTutor(idValue(tutorPath[1]));
-      return send(res, 200, page(tutor.nome, tutorDetail(tutor), user, { active: 'tutors' }));
+      const result = url.searchParams.get('edicao');
+      const notice = result === 'salva' ? '<p role="status">Cadastro atualizado com sucesso.</p>'
+        : result === 'igual' ? '<p role="status">Nenhuma alteração necessária.</p>' : '';
+      return send(res, 200, page(tutor.nome, notice + tutorDetail(tutor), user, { active: 'tutors' }));
     }
     if (user === 'admin' && path === '/animais' && req.method === 'GET') {
       return send(res, 200, page('Pets', petList(), user, {

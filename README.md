@@ -32,7 +32,7 @@ node --check server.mjs
 npm test
 ```
 
-A suíte de 116 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+A suíte de 123 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
 
 ### Primeiro teste manual
 
@@ -58,9 +58,17 @@ O formulário de novo pet protege contra reenvios na mesma sessão. Para cadastr
 
 Execute `node --test tests/pets-tutores.test.mjs` para verificar cadastros independentes, históricos, homônimos, reenvios, permissões, falhas de gravação e reinício com dados fictícios.
 
+### Editar um tutor
+
+Na conta **Veterinária**, abra **Tutores**, selecione o responsável e use **Editar cadastro**. Confira o nome e o telefone e escolha **Salvar alterações** ou **Cancelar**. Os pets permanecem vinculados. Pedidos novos usam o cadastro atualizado e exames anteriores conservam a identificação histórica.
+
+Se outra tela já salvou uma alteração, confira os valores digitados antes de usar **Recarregar cadastro atualizado**. A recarga substitui os campos pelos dados atuais. Se outro tutor já tiver o mesmo nome e telefone, corrija a combinação antes de salvar.
+
+Execute `node --test tests/editar-tutores.test.mjs` para validar a edição com dados fictícios.
+
 ## Migração cadastral e identificação dos exames
 
-A Fase 02-B.1 prepara revisões em tutores e animais. A edição cadastral continua pendente. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
+A Fase 02-B.1 prepara revisões em tutores e animais. A Fase 02-B.2 usa a revisão do tutor ao salvar alterações de nome e telefone. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
 
 As fichas e a seleção para um novo exame usam os cadastros atuais. Os cartões de exames, históricos, prontuários, páginas dos laudos e fechamento financeiro, inclusive o PDF regenerado, usam a identificação do exame. Se ela estiver ausente, o exame continua visível com uma indicação de ausência. Reiniciar não reconstrói nomes históricos perdidos. Os documentos armazenados permanecem intactos.
 
