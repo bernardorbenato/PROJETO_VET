@@ -178,7 +178,7 @@ test('230bad5, backup, restauração, preservação e reexecução', async t => 
   }
   const db = await s.start();
   assert.deepEqual(s.snapshot(), before);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
   assert.equal(db.prepare('PRAGMA index_list(animais)').all().length, 1);
   assert.equal(db.prepare('PRAGMA index_list(exames)').all().length, 2);
   const ids = s.identities();
@@ -343,7 +343,7 @@ for (const [label, sql, error] of [
   ['tabela incompatível', 'CREATE TABLE exame_identificacao(exame_id TEXT)', /parcial/],
   ['versão incompleta', 'PRAGMA user_version=1', /incompatível/],
   ['sem unicidade', '', /Restrições cadastrais/],
-  ['versão futura', 'PRAGMA user_version=5', /desconhecida/]
+  ['versão futura', 'PRAGMA user_version=6', /desconhecida/]
 ]) {
   test('Recusa sem sobrescrita ou exposição de nomes — ' + label, async t => {
     const s = await sandbox(t);
@@ -428,14 +428,14 @@ test('Formatação SQL equivalente conserva a identificação em reinicializaç�
   }
 });
 
-test('Versão 1 preserva snapshots e revisões na migração e no reinício da versão 4', async t => {
+test('Versão 1 preserva snapshots e revisões na migração e no reinício da versão 5', async t => {
   const s = await sandbox(t);
   seed(s.open());
   const db = await s.start();
-  db.exec("DROP TABLE clinicas; DROP TABLE animal_situacao_historico; DROP TABLE animal_detalhes; PRAGMA user_version=1; UPDATE animais SET nome='Novo', cadastro_revisao=4 WHERE id=1");
+  db.exec("DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; DROP TABLE animal_detalhes; PRAGMA user_version=1; UPDATE animais SET nome='Novo', cadastro_revisao=4 WHERE id=1");
   const before = [s.rows('animais'), s.identities(), s.snapshot()];
   const upgraded = await s.start();
-  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 5);
   assert.deepEqual(s.rows('animal_detalhes'), []);
   upgraded.exec("INSERT INTO animal_detalhes(animal_id, especie) VALUES(1, 'Canina')");
   for (const id of [1, 999]) {
@@ -451,7 +451,7 @@ test('Versão 1 preserva snapshots e revisões na migração e no reinício da v
 test('Migração v1 inválida reverte tabela e versão e recusa estrutura parcial', async t => {
   const s = await sandbox(t);
   const db = await s.start();
-  db.exec('DROP TABLE clinicas; DROP TABLE animal_situacao_historico; DROP TABLE animal_detalhes; PRAGMA user_version=1; DROP INDEX exames_baixa_id_unico');
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; DROP TABLE animal_detalhes; PRAGMA user_version=1; DROP INDEX exames_baixa_id_unico');
   const failed = await s.start(/Unicidade/);
   assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 1);
   assert.equal(failed.prepare("SELECT 1 FROM sqlite_schema WHERE name='animal_detalhes'").get(), undefined);
@@ -461,15 +461,15 @@ test('Migração v1 inválida reverte tabela e versão e recusa estrutura parcia
   await s.start(/incompatível na tabela animal_detalhes/);
 });
 
-test('Versão 2 para 4 mantém cadastro e exames, usa o último ID e preserva a cadeia no reinício', async t => {
+test('Versão 2 para 5 mantém cadastro e exames, usa o último ID e preserva a cadeia no reinício', async t => {
   const s = await sandbox(t);
   const db = await s.start();
   await s.order({ nome: 'Sol', tutor: 'Elizabeth', telefone: '00000000001' });
-  db.exec("DROP TABLE clinicas; DROP TABLE animal_situacao_historico; PRAGMA user_version=2; UPDATE animais SET cadastro_revisao=4; INSERT INTO animal_detalhes(animal_id, especie) VALUES(1,'Felina')");
+  db.exec("DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; PRAGMA user_version=2; UPDATE animais SET cadastro_revisao=4; INSERT INTO animal_detalhes(animal_id, especie) VALUES(1,'Felina')");
   const state = () => [s.snapshot(), s.rows('animais'), s.identities(), s.rows('animal_detalhes')];
   const before = state();
   const migrated = await s.start();
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 4);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 5);
   assert.deepEqual(state(), before);
   assert.deepEqual(s.rows('animal_situacao_historico'), []);
   assert.match(await s.html('/animais'), /Sol/);
@@ -485,10 +485,10 @@ test('Versão 2 para 4 mantém cadastro e exames, usa o último ID e preserva a 
   s.check();
 });
 
-test('Falha da versão 2 para 4 reverte eventos, índice, gatilhos e versão', async t => {
+test('Falha da versão 2 para 5 reverte eventos, índice, gatilhos e versão', async t => {
   const s = await sandbox(t);
   const db = await s.start();
-  db.exec('DROP TABLE clinicas; DROP TABLE animal_situacao_historico; PRAGMA user_version=2; DROP INDEX exames_baixa_id_unico');
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; PRAGMA user_version=2; DROP INDEX exames_baixa_id_unico');
   const before = s.rows('sqlite_schema');
   const failed = await s.start(/Unicidade/);
   assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 2);
@@ -497,7 +497,7 @@ test('Falha da versão 2 para 4 reverte eventos, índice, gatilhos e versão', a
   await s.start(/parcial/);
 });
 
-test('Versão 4 rejeita correção que não restaura a situação anterior', async t => {
+test('Versão 5 rejeita correção que não restaura a situação anterior', async t => {
   const s = await sandbox(t);
   const db = await s.start();
   await s.order({ nome: 'Sol', tutor: 'Elizabeth', telefone: '00000000001' });
@@ -507,15 +507,15 @@ test('Versão 4 rejeita correção que não restaura a situação anterior', asy
   await s.start(/inconsistente no histórico/);
 });
 
-test('Versão 3 para 4 preserva registros e não infere contas a partir dos exames', async t => {
+test('Versão 3 para 5 preserva registros e não infere contas a partir dos exames', async t => {
   const s = await sandbox(t);
   seed(s.open());
   const db = await s.start();
-  db.exec('DROP TABLE clinicas; PRAGMA user_version=3');
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; PRAGMA user_version=3');
   const before = [s.snapshot(), s.identities(), s.rows('animais'), s.rows('animal_situacao_historico')];
   for (let i = 0; i < 2; i++) {
     const current = await s.start();
-    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 5);
     assert.deepEqual(s.rows('clinicas'), []);
     assert.deepEqual([s.snapshot(), s.identities(), s.rows('animais'), s.rows('animal_situacao_historico')], before);
     s.check();
@@ -525,11 +525,49 @@ test('Versão 3 para 4 preserva registros e não infere contas a partir dos exam
 test('Versão 3 reverte migração incompleta e recusa tabela de clínicas parcial', async t => {
   const s = await sandbox(t);
   const db = await s.start();
-  db.exec('DROP TABLE clinicas; PRAGMA user_version=3; DROP INDEX exames_baixa_id_unico');
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; PRAGMA user_version=3; DROP INDEX exames_baixa_id_unico');
   const before = s.rows('sqlite_schema');
   const failed = await s.start(/Unicidade/);
   assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 3);
   assert.deepEqual(s.rows('sqlite_schema'), before);
   failed.exec('CREATE TABLE clinicas(id TEXT)');
+  await s.start(/parcial/);
+});
+
+test('RF09 importa apenas baixas documentadas e correções uma vez, sem atribuir forma ou responsável', async t => {
+  const s = await sandbox(t);
+  seed(s.open());
+  const db = await s.start();
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; PRAGMA user_version=4');
+  const before = s.snapshot();
+  for (let i = 0; i < 2; i++) {
+    const current = await s.start();
+    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.deepEqual(s.snapshot(), before);
+    const receipts = s.rows('recebimentos');
+    assert.equal(receipts.length, 2);
+    assert.ok(receipts.every(r => r.forma === null && r.responsavel === null && r.operacao === null));
+    assert.equal(receipts[0].valor_centavos, 12345);
+    assert.equal(receipts[0].registrado_em, '2021-03-03 09:00:00');
+    assert.equal(s.rows('estornos')[0].recebimento, receipts[1].id);
+    const html = await s.html('/financeiro?clinica=ekovet&mes=2021-03&metodo=legado');
+    assert.match(html, /123,45/);
+    assert.doesNotMatch(html, /href="\/exames\/2"/);
+    s.check();
+  }
+});
+
+test('RF09 falha de migração reverte tabelas, índice e versão 4', async t => {
+  const s = await sandbox(t);
+  seed(s.open());
+  const db = await s.start();
+  db.exec('DROP TABLE estornos; DROP TABLE recebimentos; PRAGMA user_version=4; DROP INDEX exames_baixa_id_unico');
+  const schema = s.rows('sqlite_schema');
+  const records = s.snapshot();
+  const failed = await s.start(/Unicidade/);
+  assert.deepEqual(s.rows('sqlite_schema'), schema);
+  assert.deepEqual(s.snapshot(), records);
+  assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 4);
+  failed.exec('CREATE TABLE recebimentos(id TEXT)');
   await s.start(/parcial/);
 });

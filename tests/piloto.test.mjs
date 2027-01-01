@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, copyFile, readFile, writeFile, rm, realpath, access } from 'node:fs/promises';
 import { join, resolve, dirname, basename } from 'node:path';
@@ -301,13 +302,13 @@ test('Piloto restrito por HTTP, persistência e restauração isolada', { timeou
     const receive = () => call(`/exames/${examId}/conferir-financeiro`, {
       method: 'POST', body: new URLSearchParams({
         revisao: String(database.prepare('SELECT financeiro_revisao FROM exames WHERE id = ?').get(examId).financeiro_revisao),
-        data_exame: '2034-05-10', valor: '25,00', situacao: 'recebido'
+        data_exame: '2034-05-10', valor: '25,00', situacao: 'recebido', forma: 'debito', operacao: randomUUID()
       })
     });
     assert.equal((await receive()).status, 303);
     const receipt = database.prepare('SELECT baixa_id FROM exames WHERE id = ?').get(examId).baixa_id;
     assert.equal((await call(`/exames/${examId}/desfazer-baixa`, {
-      method: 'POST', body: new URLSearchParams({ baixa_id: receipt, motivo: 'Correção fictícia antes do backup' })
+      method: 'POST', body: new URLSearchParams({ baixa_id: receipt, revisao: String(database.prepare('SELECT financeiro_revisao FROM exames WHERE id=?').get(examId).financeiro_revisao), motivo: 'Correção fictícia antes do backup' })
     })).status, 303);
     assert.equal((await receive()).status, 303);
     assert.equal(database.prepare('SELECT count(*) AS n FROM correcoes_baixa').get().n, 1);

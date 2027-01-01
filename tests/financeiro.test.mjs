@@ -163,7 +163,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
   async function confirm(id, fields, cookie = admin) {
     return call('/exames/' + id + '/conferir-financeiro', {
       cookie, method: 'POST',
-      body: new URLSearchParams({ data_exame: '2030-12-10', valor: '100,00', situacao: 'em_aberto', revisao: String(row(id)?.financeiro_revisao ?? 0), ...fields })
+      body: new URLSearchParams({ data_exame: '2030-12-10', valor: '100,00', situacao: 'em_aberto', operacao: randomUUID(), forma: fields.situacao === 'recebido' ? 'pix' : '', revisao: String(row(id)?.financeiro_revisao ?? 0), ...fields })
     });
   }
   async function createExam(clinicId, name, fields = {}) {
@@ -183,7 +183,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
     return id;
   }
   function settlementForm(ids, { clinicId = 'ekovet', month = '2030-12', revisions = {} } = {}) {
-    const form = new URLSearchParams({ clinica: clinicId, mes: month });
+    const form = new URLSearchParams({ clinica: clinicId, mes: month, forma: 'pix', operacao: randomUUID() });
     for (const id of ids) {
       form.append('exames', String(id));
       form.append('revisao_' + id, String(revisions[id] ?? row(id)?.financeiro_revisao ?? 0));
@@ -198,7 +198,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
   }
   async function undo(id, receipt, reason = 'Correção fictícia', cookie = admin, extra = {}) {
     return call('/exames/' + id + '/desfazer-baixa', {
-      cookie, method: 'POST', body: new URLSearchParams({ baixa_id: receipt, motivo: reason, ...extra })
+      cookie, method: 'POST', body: new URLSearchParams({ baixa_id: receipt, motivo: reason, revisao: String(row(id)?.financeiro_revisao ?? 0), ...extra })
     });
   }
 
@@ -469,6 +469,7 @@ test('Financeiro mensal por HTTP com migração e banco temporário', { timeout:
       assert.ok(markup.includes('type="checkbox" name="exames" value="' + id + '"'), 'O exame deve estar disponível para seleção na tela.');
       form.append('exames', String(id));
     }
+    form.set('forma', 'pix');
     return form.toString();
   }
 
