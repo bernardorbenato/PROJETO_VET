@@ -246,6 +246,16 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
     .status { display: inline-flex; align-items: center; gap: 7px; justify-self: start; border-radius: 20px; padding: 6px 12px; background: var(--positive); color: var(--success); font-size: .85rem; font-weight: 650; }
     .status::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
     .status-pending { background: var(--pending); color: var(--warning); }
+    .status-arquivado { color: var(--warning); background: var(--pending); }
+    .status-falecido { color: var(--deep); background: var(--soft); }
+    .pet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+    .pet-tabs a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px clamp(6px, 2vw, 18px); border-radius: 10px; font-size: .91rem; }
+    .pet-tabs a[aria-current] { background: var(--brand); color: white; text-decoration: none; }
+    .pet-confirm { display: flex; align-items: center; gap: 10px; }
+    .pet-events { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+    .pet-events summary { color: var(--brand); cursor: pointer; font-weight: 650; padding-block: 10px; }
+    .pet-events ol { list-style: none; padding: 0; }
+    .pet-events li { padding: 12px; margin-top: 8px; border-radius: 10px; background: var(--paper); }
     .section-heading { margin: 30px 0 14px; }
     .empty { border: 1px dashed var(--edge); color: var(--muted); box-shadow: none; }
     .muted { color: var(--muted); }
@@ -805,20 +815,140 @@ function petLabel(pet) {
   return `${esc(pet.nome)} · #${pet.id}`;
 }
 
-function petList() {
+const situationNames = { ativo: 'Ativo', arquivado: 'Arquivado', falecido: 'Falecido' };
+const situationTabs = { ativo: 'Ativos', arquivado: 'Arquivados', falecido: 'Obituário' };
+const actionLabels = {
+  arquivar: 'Arquivar pet', reativar: 'Reativar pet',
+  falecimento: 'Registrar falecimento', corrigir: 'Corrigir falecimento'
+};
+const situationSQL = `COALESCE((SELECT h.nova FROM animal_situacao_historico h
+  WHERE h.animal_id = a.id ORDER BY h.id DESC LIMIT 1), 'ativo')`;
+
+function situationBadge(state) {
+  return `<span class="status status-${state}">${situationNames[state]}</span>`;
+}
+
+function activePet(id, tutorId) {
+  const pet = findPet(id, tutorId);
+  if (get(`SELECT ${situationSQL} AS situacao FROM animais a WHERE a.id = ?`, pet.id).situacao !== 'ativo') {
+    throw error('Somente pets ativos podem receber novos exames.', 409);
+  }
+}
+
+function transitions(last) {
+  if (last?.nova === 'falecido') return { corrigir: last.anterior };
+  return last?.nova === 'arquivado'
+    ? { reativar: 'ativo', falecimento: 'falecido' }
+    : { arquivar: 'arquivado', falecimento: 'falecido' };
+}
+
+function situationPanel(pet, events) {
+  const actions = Object.keys(transitions(events[0])).map(action =>
+    `<a class="button button-secondary" href="/animais/${pet.id}/situacao?acao=${action}">${actionLabels[action]}</a>`);
+  return `<section><h2>Situação cadastral</h2>
+    <p>${events[0]?.nova === 'falecido' ? 'Falecimento registrado' +
+      (events[0].data_falecimento ? ' em ' + day(events[0].data_falecimento) : ' sem data informada') + '. ' : ''}
+    ${events.length && events[0].nova !== 'ativo' ? 'Novos exames estão bloqueados. Os anteriores podem ser concluídos.' : 'Este pet pode receber novos exames.'}</p>
+    <div class="pet-actions">${actions.join('')}</div>
+    ${events.length ? `<details class="pet-events"><summary>Histórico de situações (${events.length})</summary>
+      <ol>${events.map(event => `<li><strong>${situationNames[event.anterior]} → ${situationNames[event.nova]}</strong>
+        · ${formatDate(event.registrado_em)} · ${esc(accounts.get(event.responsavel) ?? event.responsavel)}
+        ${event.data_falecimento ? '<br>Data do falecimento · ' + day(event.data_falecimento) : ''}
+        ${event.observacao ? '<br>Observação · ' + esc(event.observacao) : ''}
+        ${event.justificativa ? '<br>Correção · ' + esc(event.justificativa) : ''}</li>`).join('')}</ol></details>` : ''}
+    </section>`;
+}
+
+function situationPage(res, user, pet, last, action, form = new URLSearchParams(), message = '') {
+  const choices = transitions(last);
+  if (!Object.hasOwn(choices, action)) throw error('Ação indisponível para a situação atual.', 409);
+  const path = '/animais/' + pet.id;
+  const value = key => typeof form.get(key) === 'string' ? esc(form.get(key)) : '';
+  const death = action === 'falecimento';
+  const correction = action === 'corrigir';
+  const body = `<section class="pet-form">
+    <p>${petLabel(pet)} · Tutor · ${esc(pet.tutor)}</p>
+    <p>${situationBadge(last?.nova ?? 'ativo')} → ${situationBadge(choices[action])}</p>
+    <p>${choices[action] === 'ativo' ? 'Novos exames serão permitidos.' : 'Novos exames ficarão bloqueados.'}
+      Os exames anteriores e o histórico serão preservados.</p>
+    ${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    <form method="post" action="${path}/situacao">
+      <input type="hidden" name="acao" value="${action}">
+      <input type="hidden" name="revisao" value="${pet.cadastro_revisao}">
+      ${death ? `<label>Data do falecimento (opcional)<input type="date" name="data" max="${localDay.format(new Date())}" value="${value('data')}"></label>
+        <label>Observação (opcional)<textarea name="observacao" maxlength="500">${value('observacao')}</textarea></label>
+        <label class="pet-confirm"><input type="checkbox" name="confirmar" value="sim" required>Confirmo o falecimento de ${esc(pet.nome)}.</label>` : ''}
+      ${correction ? `<label>Justificativa da correção<textarea name="justificativa" required maxlength="500">${value('justificativa')}</textarea></label>` : ''}
+      <div class="pet-actions"><button>${actionLabels[action]}</button>
+        <a class="button button-secondary" href="${path}">Cancelar</a></div>
+    </form></section>`;
+  return send(res, message ? 400 : 200, page(actionLabels[action], body, user, { active: 'pets' }));
+}
+
+const latestSituation = id => get('SELECT * FROM animal_situacao_historico WHERE animal_id = ? ORDER BY id DESC LIMIT 1', id);
+
+async function changeSituation(req, res, id, user) {
+  const form = await formData(req);
+  const action = field(form, 'acao', 20, 'Ação');
+  const revision = field(form, 'revisao', 16, 'Revisão');
+  const stale = () => error('A situação ou o cadastro mudou. Confira a ficha antes de tentar novamente.', 409);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const pet = findPet(id);
+    const last = latestSituation(id);
+    const choices = transitions(last);
+    if (revision !== String(pet.cadastro_revisao) || !Object.hasOwn(choices, action)) throw stale();
+    if (!Number.isSafeInteger(pet.cadastro_revisao + 1)) throw error('Limite de revisões atingido.', 409);
+    const allowed = ['acao', 'revisao'];
+    if (action === 'falecimento') allowed.push('confirmar', 'data', 'observacao');
+    if (action === 'corrigir') allowed.push('justificativa');
+    if ([...form].some(([key, value]) => !allowed.includes(key) || typeof value !== 'string' || value.includes('\0'))) {
+      throw error('Confira os campos enviados.');
+    }
+    const date = field(form, 'data', 10, 'Data do falecimento') || null;
+    const note = field(form, 'observacao', 500, 'Observação') || null;
+    const reason = field(form, 'justificativa', 500, 'Justificativa') || null;
+    if (action === 'falecimento') {
+      if (field(form, 'confirmar', 3, 'Confirmação') !== 'sim') throw error('Confirme o falecimento para prosseguir.');
+      if (date && (!validDay(date) || date > localDay.format(new Date()) || (petProfile(id).nascimento > date))) {
+        throw error('Informe uma data válida, até hoje e não anterior ao nascimento.');
+      }
+    }
+    if (action === 'corrigir' && !reason) throw error('Informe a justificativa da correção.');
+    const updated = run('UPDATE animais SET cadastro_revisao = cadastro_revisao + 1 WHERE id = ? AND cadastro_revisao = ?',
+      id, pet.cadastro_revisao);
+    if (updated.changes !== 1) throw stale();
+    const saved = run(`INSERT INTO animal_situacao_historico
+      (animal_id, anterior, nova, acao, responsavel, data_falecimento, observacao, justificativa)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, last?.nova ?? 'ativo', choices[action], action, user, date, note, reason);
+    if (saved.changes !== 1) throw stale();
+    db.exec('COMMIT');
+  } catch (failure) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    if (failure.status === 400) return situationPage(res, user, findPet(id), latestSituation(id), action, form, failure.message);
+    if (failure.status !== 409) throw failure;
+    return send(res, 409, page('Confira o cadastro', `<p class="form-error" role="alert">${esc(failure.message)}</p>
+      <a href="/animais/${id}">Recarregar ficha atualizada</a>`, user, { active: 'pets' }));
+  }
+  return redirect(res, '/animais/' + id + '?situacao=salva');
+}
+
+function petList(state) {
+  if (!Object.hasOwn(situationTabs, state)) throw error('Situação inválida.');
+  const tabs = `<nav class="pet-tabs" aria-label="Situação dos pets">${Object.entries(situationTabs).map(([key, label]) =>
+    `<a href="/animais?situacao=${key}"${key === state ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const pets = all(`SELECT a.id, a.nome, t.id AS tutor_id, t.nome AS responsavel
-    FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id`);
+    FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id WHERE ${situationSQL} = ?`, state);
   const collator = new Intl.Collator('pt-BR', { sensitivity: 'accent' });
   pets.sort((a, b) => collator.compare(a.nome, b.nome) || a.id - b.id);
-  if (!pets.length) return `<article class="empty"><h2>Nenhum pet cadastrado</h2>
-    <p>Escolha um tutor e cadastre o primeiro pet sem precisar registrar um exame.</p>
-    </article>`;
-  return pets.map(pet => `<article class="pet-card">
+  if (!pets.length) return tabs + `<article class="empty"><h2>${state === 'falecido' ? 'Nenhum falecimento registrado' :
+    'Nenhum pet ' + situationNames[state].toLowerCase()}</h2></article>`;
+  return tabs + pets.map(pet => `<article class="pet-card">
     <div class="pet-summary">${icon('pets')}<h2><a href="/animais/${pet.id}">${esc(pet.nome)}</a> <span class="pet-id">#${pet.id}</span></h2>
     <div class="muted">Tutor · ${pet.tutor_id
       ? `<a href="/tutores/${pet.tutor_id}">${esc(pet.responsavel)}</a>` : 'Vínculo não encontrado'}</div></div>
     <div class="pet-actions"><a class="button button-secondary" href="/animais/${pet.id}">Abrir ficha</a>
-    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></div></article>`).join('');
+    ${state === 'ativo' ? `<a class="button" href="/novo?animal=${pet.id}">Registrar exame</a>` : ''}</div></article>`).join('');
 }
 
 const petFields = ['especie', 'raca', 'sexo', 'nascimento', 'idade', 'unidade', 'referencia'];
@@ -932,20 +1062,23 @@ async function editPet(req, res, id, user) {
 }
 
 function petDetail(pet) {
+  const events = all('SELECT * FROM animal_situacao_historico WHERE animal_id = ? ORDER BY id DESC', pet.id);
+  const state = events[0]?.nova ?? 'ativo';
   const age = pet.idade == null ? 'Não informada' :
     `${pet.idade} ${pet.idade === 1 ? ({ dias: 'dia', meses: 'mês', anos: 'ano' })[pet.unidade] : pet.unidade} em ${day(pet.referencia)}`;
   const tutor = get('SELECT * FROM tutores WHERE id = ?', pet.tutor_id);
-  return `<p><a href="/animais">Voltar aos pets</a></p>
-    <section class="pet-card"><div><strong>Cadastro #${pet.id}</strong>
+  return `<p><a href="/animais?situacao=${state}">Voltar aos pets</a></p>
+    <section class="pet-card"><div><strong>Cadastro #${pet.id}</strong> ${situationBadge(state)}
     <p>Tutor · ${tutor ? `<a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a>` : 'Vínculo não encontrado'}</p></div>
     <div class="pet-actions"><a class="button button-secondary" href="/animais/${pet.id}/editar">Editar cadastro</a>
-    <a class="button" href="/novo?animal=${pet.id}">Registrar exame</a></div>
+    ${state === 'ativo' ? `<a class="button" href="/novo?animal=${pet.id}">Registrar exame</a>` : ''}</div>
     <div class="chart-meta">
       <p>Espécie<br><strong>${esc(pet.especie || 'Não informada')}</strong></p>
       <p>Raça<br><strong>${esc(pet.raca || 'Não informada')}</strong></p>
       <p>Sexo<br><strong>${esc(pet.sexo || 'Não informado')}</strong></p>
       <p>${pet.nascimento ? 'Nascimento' : 'Idade aproximada'}<br><strong>${esc(pet.nascimento ? day(pet.nascimento) : age)}</strong></p>
     </div></section>
+    ${situationPanel(pet, events)}
     <h2 class="section-heading">Histórico de exames</h2>
     ${animalHistory(pet.id).map(examCard).join('') || '<article class="empty">Nenhum exame registrado.</article>'}`;
 }
@@ -1016,10 +1149,10 @@ async function createPet(req, res, session, user) {
 
 function newExam(animalId, tutorId, form = new URLSearchParams(), message = '') {
   const tutor = tutorId ? findTutor(tutorId) : null;
-  if (animalId) findPet(animalId, tutorId);
+  if (animalId) activePet(animalId, tutorId);
   const selection = `SELECT a.id, a.nome, t.nome AS tutor FROM animais a
-    JOIN tutores t ON t.id = a.tutor_id`;
-  const animals = tutor ? all(selection + ' WHERE t.id = ? ORDER BY a.nome, a.id', tutor.id)
+    JOIN tutores t ON t.id = a.tutor_id WHERE ${situationSQL} = 'ativo'`;
+  const animals = tutor ? all(selection + ' AND t.id = ? ORDER BY a.nome, a.id', tutor.id)
     : all(selection + ' ORDER BY a.nome, a.id');
   const options = animals.map(a =>
     `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>#${a.id} · ${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
@@ -1076,6 +1209,7 @@ async function createExam(req, res, user) {
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      if (selected) activePet(selected, tutorId);
       let animal = selected;
       if (!animal) {
         let ownerId = tutorId;
@@ -1202,7 +1336,7 @@ async function editTutor(req, res, id, user) {
 }
 
 function tutorDetail(tutor) {
-  const animals = all('SELECT * FROM animais WHERE tutor_id = ? ORDER BY nome, id', tutor.id);
+  const animals = all(`SELECT a.*, ${situationSQL} AS situacao FROM animais a WHERE tutor_id = ? ORDER BY nome, id`, tutor.id);
   return `<p><a href="/tutores">Voltar aos tutores</a></p>
     <p>Telefone · ${esc(tutor.telefone)}</p>
     <div class="pet-actions"><a class="button button-secondary" href="/tutores/${tutor.id}/editar">Editar cadastro</a>
@@ -1210,7 +1344,8 @@ function tutorDetail(tutor) {
     <a class="button button-secondary" href="/novo?tutor=${tutor.id}">Registrar exame</a></div>
     <h2 class="section-heading">Animais do tutor</h2>${animals.map(animal => `<section>
     <div class="pet-card"><h3><a href="/animais/${animal.id}">${petLabel(animal)}</a></h3>
-    <a class="button button-secondary" href="/novo?animal=${animal.id}&amp;tutor=${tutor.id}">Registrar exame</a></div>
+    ${situationBadge(animal.situacao)}
+    ${animal.situacao === 'ativo' ? `<a class="button button-secondary" href="/novo?animal=${animal.id}&amp;tutor=${tutor.id}">Registrar exame</a>` : ''}</div>
     ${animalHistory(animal.id).map(examCard).join('') || '<p>Nenhum exame registrado.</p>'}</section>`).join('') || '<p>Nenhum animal cadastrado.</p>'}`;
 }
 
@@ -1349,6 +1484,47 @@ const correctionColumns = `id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERE
   corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
   data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL`;
 
+const situationSchema = `CREATE TABLE animal_situacao_historico (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  animal_id INTEGER NOT NULL REFERENCES animais(id),
+  anterior TEXT NOT NULL, nova TEXT NOT NULL, acao TEXT NOT NULL,
+  responsavel TEXT NOT NULL, registrado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  data_falecimento TEXT, observacao TEXT CHECK (length(observacao) <= 500),
+  justificativa TEXT CHECK (length(trim(justificativa)) BETWEEN 1 AND 500),
+  CHECK ((acao = 'arquivar' AND anterior = 'ativo' AND nova = 'arquivado')
+    OR (acao = 'reativar' AND anterior = 'arquivado' AND nova = 'ativo')
+    OR (acao = 'falecimento' AND anterior IN ('ativo','arquivado') AND nova = 'falecido')
+    OR (acao = 'corrigir' AND anterior = 'falecido' AND nova IN ('ativo','arquivado'))),
+  CHECK (acao = 'falecimento' OR (data_falecimento IS NULL AND observacao IS NULL)),
+  CHECK ((acao = 'corrigir') = (justificativa IS NOT NULL))
+)`;
+const situationObjects = {
+  idx_situacao_animal: 'CREATE INDEX idx_situacao_animal ON animal_situacao_historico(animal_id, id DESC)',
+  preservar_evento_update: `CREATE TRIGGER preservar_evento_update BEFORE UPDATE ON animal_situacao_historico
+    BEGIN SELECT RAISE(ABORT, 'Histórico somente para inclusão'); END`,
+  preservar_evento_delete: `CREATE TRIGGER preservar_evento_delete BEFORE DELETE ON animal_situacao_historico
+    BEGIN SELECT RAISE(ABORT, 'Histórico somente para inclusão'); END`
+};
+
+function migrateSituations(version) {
+  if (version < 3) {
+    for (const name of ['animal_situacao_historico', ...Object.keys(situationObjects)]) {
+      if (get('SELECT 1 FROM sqlite_schema WHERE name = ? COLLATE NOCASE', name)) {
+        throw new MigrationError('Estrutura parcial de situação cadastral.');
+      }
+    }
+    db.exec(situationSchema);
+    for (const sql of Object.values(situationObjects)) db.exec(sql);
+    db.exec('PRAGMA user_version = 3');
+  }
+  for (const [name, sql] of Object.entries(situationObjects)) {
+    const object = get('SELECT sql FROM sqlite_schema WHERE name = ?', name);
+    if (!object || sqlTokens(object.sql) !== sqlTokens(sql)) {
+      throw new MigrationError('Estrutura incompatível no histórico de situações.');
+    }
+  }
+}
+
 const detailsSchema = `CREATE TABLE animal_detalhes (
   animal_id INTEGER PRIMARY KEY REFERENCES animais(id),
   especie TEXT CHECK (length(especie) BETWEEN 1 AND 60),
@@ -1376,6 +1552,7 @@ function validateStructure() {
   requireTable('correcoes_baixa', `CREATE TABLE correcoes_baixa (${correctionColumns})`);
   requireTable('exame_identificacao', identitySchema);
   requireTable('animal_detalhes', detailsSchema);
+  requireTable('animal_situacao_historico', situationSchema);
 
   // Some installations already had financial columns when the requesting vet
   // was introduced. Only the early four-column layout lacked both CHECKs.
@@ -1420,7 +1597,7 @@ function validateLinks() {
 }
 
 function migrateIdentities(version) {
-  if (version === 1 || version === 2) return;
+  if ([1, 2, 3].includes(version)) return;
   const tables = ['tutores', 'animais'];
   const existing = get("SELECT 1 FROM sqlite_schema WHERE name = 'exame_identificacao' COLLATE NOCASE");
   const revisions = tables.map(table => all(`PRAGMA table_info(${table})`)
@@ -1495,9 +1672,17 @@ try {
     db.exec(detailsSchema);
     db.exec('PRAGMA user_version = 2');
   }
+  migrateSituations(version);
   validateStructure();
   if (version >= 1) validateOwners();
   validateLinks();
+  if (get(`WITH cadeia AS (
+      SELECT anterior, nova, acao, lag(nova, 1, 'ativo') OVER eventos AS vigente,
+        lag(anterior) OVER eventos AS restaurar
+      FROM animal_situacao_historico WINDOW eventos AS (PARTITION BY animal_id ORDER BY id)
+    ) SELECT 1 FROM cadeia WHERE anterior <> vigente OR (acao = 'corrigir' AND nova IS NOT restaurar) LIMIT 1`)) {
+    throw new MigrationError('Estrutura inconsistente no histórico de situações.');
+  }
   ensureLookup('animais', 'tutor_id');
   ensureLookup('exames', 'animal');
   db.exec('COMMIT');
@@ -1679,7 +1864,7 @@ createServer(async (req, res) => {
       return send(res, 200, page(tutor.nome, notice + tutorDetail(tutor), user, { active: 'tutors' }));
     }
     if (user === 'admin' && path === '/animais' && req.method === 'GET') {
-      return send(res, 200, page('Pets', petList(), user, {
+      return send(res, 200, page('Pets', petList(url.searchParams.get('situacao') ?? 'ativo'), user, {
         active: 'pets', action: '<a class="button" href="/animais/novo">Novo pet</a>'
       }));
     }
@@ -1691,6 +1876,17 @@ createServer(async (req, res) => {
     if (user === 'admin' && path === '/animais' && req.method === 'POST') {
       if (url.search) throw error('Envie os dados do pet somente pelo formulário.');
       return await createPet(req, res, session, user);
+    }
+    const situationPath = path.match(/^\/animais\/(\d+)\/situacao$/);
+    if (user === 'admin' && situationPath) {
+      const id = idValue(situationPath[1]);
+      if (req.method === 'POST') {
+        if (url.search) throw error('Envie os dados somente pelo formulário.');
+        return await changeSituation(req, res, id, user);
+      }
+      if (req.method === 'GET') {
+        return situationPage(res, user, findPet(id), latestSituation(id), field(url.searchParams, 'acao', 20, 'Ação'));
+      }
     }
     const petEditPath = path.match(/^\/animais\/(\d+)\/editar$/);
     if (user === 'admin' && petEditPath) {
@@ -1710,7 +1906,8 @@ createServer(async (req, res) => {
     if (animalPath && user === 'admin' && req.method === 'GET') {
       const pet = petProfile(idValue(animalPath[1]));
       const result = url.searchParams.get('edicao');
-      const notice = result === 'salva' ? '<p role="status">Cadastro atualizado com sucesso.</p>'
+      const notice = url.searchParams.get('situacao') === 'salva' ? '<p role="status">Situação cadastral atualizada.</p>'
+        : result === 'salva' ? '<p role="status">Cadastro atualizado com sucesso.</p>'
         : result === 'igual' ? '<p role="status">Nenhuma alteração necessária.</p>' : '';
       return send(res, 200, page(pet.nome, notice + petDetail(pet), user, { active: 'pets' }));
     }

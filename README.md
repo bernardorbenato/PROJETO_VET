@@ -80,7 +80,20 @@ Informe o nascimento ou uma idade aproximada inteira não negativa em dias, mese
 
 Use **Salvar alterações** ou **Cancelar**. Em caso de conflito, confira o que digitou antes de escolher **Recarregar cadastro atualizado**. A recarga substitui os valores do formulário pelos salvos. Para testar isoladamente, execute `node --test tests/editar-pets.test.mjs`.
 
+### Situação dos pets
+
+Na conta **Veterinária**, abra **Pets** e escolha **Ativos**, **Arquivados** ou **Obituário**. A ficha do tutor continua mostrando todos os seus pets. Confira nome, número e tutor na ficha antes de confirmar uma mudança.
+
+- **Arquivar pet** bloqueia novos exames. **Reativar pet** volta a permiti-los.
+- **Registrar falecimento** exige confirmação explícita. Data e observação (até 500 caracteres) são opcionais. Se desconhecer a data, deixe-a vazia.
+- **Corrigir falecimento** exige justificativa (até 500 caracteres) e restaura a situação anterior. Se o pet estava arquivado, continuará arquivado.
+- Consulte **Histórico de situações** para ver as alterações, a conta responsável e o horário. Se a ficha mudar em outra sessão, recarregue e confira os dados antes de tentar novamente.
+
+Apenas pets ativos podem receber novos exames. Os exames anteriores continuam disponíveis para conclusão e publicação. Execute `node --test tests/ciclo-vida-pets.test.mjs` para validar os fluxos com dados fictícios.
+
 ## Migração cadastral e identificação dos exames
+
+A versão 3 acrescenta o histórico de situações. Pets sem eventos são considerados ativos e nenhum evento é inventado na migração.
 
 A versão 2 acrescenta a tabela opcional de detalhes dos pets sem preencher dados antigos. A Fase 02-B.1 prepara revisões em tutores e animais. A Fase 02-B.2 usa a revisão do tutor ao salvar alterações de nome e telefone. Quando cria um pedido, o servidor guarda os nomes do pet e do tutor e o identificador do responsável na mesma transação do exame. A origem `pedido` indica o momento do pedido. Na primeira migração, a origem `legado` indica os dados disponíveis na implantação, sem garantia de que correspondam ao atendimento original. O horário de captura não é a data de realização.
 
