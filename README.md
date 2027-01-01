@@ -136,6 +136,16 @@ O servidor remove espaços das pontas, normaliza os acentos e aceita até **100 
 
 O prontuário e a página do laudo mostram o nome para as contas que já podem consultar o exame; os controles de edição ficam exclusivos da veterinária responsável. A exportação financeira usa esse mesmo campo e mostra **Não cadastrado** quando ele está vazio. Após uma edição, gere outro relatório para obter o nome atualizado; PDFs baixados anteriormente mantêm seu conteúdo.
 
+## Montar laudo (RF07/RF08)
+
+Na conta **Veterinária**, abra um exame aguardando laudo e escolha **Montar laudo**. O modelo provisório depende da modalidade. Confira os nomes históricos do pedido, os dados complementares atuais e a indicação. Ajustes nessa cópia só afetam o laudo. Com nascimento e data de realização conhecidos, a idade inicial corresponde à data do exame. Uma estimativa conserva sua referência. Se alterar a data, confira e preencha novamente a idade. Achados e conclusão são manuais.
+
+Adicione até oito imagens JPEG ou PNG (8 bits, sem entrelaçamento, tons de cinza ou RGB, com ou sem transparência), até 8 megapixels e 4 MB cada, 16 MB no total. Amplie pela miniatura, use **Subir**, **Descer** ou **Remover** e escolha **Salvar rascunho**. É preciso JavaScript. Só a última revisão fica disponível. Se houver conflito, copie as alterações locais que deseja manter antes de recarregar.
+
+**Pré-visualizar PDF** e **Baixar PDF** geram a mesma revisão salva pelo PDFKit. Se o PDF exceder 24 MB, reduza as imagens. Confira o arquivo e, separadamente, use **Anexar e publicar laudo** no prontuário. Também é possível enviar um PDF externo. As imagens do rascunho entram no PDF, sem criar anexos avulsos. Após a publicação, o montador fica bloqueado.
+
+A versão 6 adiciona duas tabelas de rascunhos e imagens. Antes de atualizar qualquer ambiente existente siga **Atualização segura**. Para testar em ambiente isolado use `node --test tests/montador-laudos.test.mjs tests/migracao-cadastral.test.mjs`.
+
 ## Publicação e substituição de PDFs (A03)
 
 Na conta **Veterinária**, abra o prontuário, use **Abrir laudo**, selecione o **PDF corrigido** na seção **Substituir PDF** e confirme. A clínica autorizada abre o PDF corrigido pelo mesmo prontuário e pelo mesmo endereço do arquivo, ao reabri-lo. O exame mantém seus dados, posição na lista e histórico. As imagens anexadas continuam com o mesmo conteúdo e os mesmos links; somente o PDF é trocado. A versão anterior do PDF não fica disponível.

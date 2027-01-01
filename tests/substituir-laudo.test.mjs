@@ -202,6 +202,8 @@ test('Substituição de PDF por HTTP com banco isolado', { timeout: 60000 }, asy
 
   await t.test('mostra o formulário somente à veterinária e preserva o isolamento inicial', async () => {
     const page = await call(current.path + '/laudo');
+    assert.equal((await call(current.path + '/montador')).status, 409);
+    assert.doesNotMatch((await call(current.path)).text, /Montar laudo/);
     assert.equal(page.status, 200);
     assert.ok(page.text.includes('action="' + action + '"'));
     assert.match(page.text, /As imagens anexadas serão mantidas/);

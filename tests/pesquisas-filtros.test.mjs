@@ -83,7 +83,7 @@ test('Busca parcial por pet e tutor normaliza acentos, caixa e espaços sem unir
   assert.match(tutor, /João Lima/);
   assert.doesNotMatch(tutor, /Márcia/);
   assert.deepEqual(petIds(await html('/animais?busca=+++')), [5,6,1,4]);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
 });
 
 test('Telefone parcial com e sem máscara, sem coincidências numéricas para texto misto', async t => {

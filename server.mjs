@@ -1,3 +1,4 @@
+import { crc32, inflateSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -307,6 +308,10 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
     .chart-meta p { margin: 0; padding: 12px 16px; background: var(--paper); border-radius: 10px; min-width: 0; }
     .exam-form, .quick-registration, #novo-tutor form, .finance-confirm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
     .exam-form label, .exam-form fieldset, #novo-tutor label, .finance-confirm label { margin: 0; }
+    #galeria article { padding: 16px 0; border-bottom: 1px solid var(--edge); }
+    #galeria img { width: 100%; height: 220px; object-fit: contain; background: var(--soft); border-radius: 10px; }
+    #galeria button:disabled { opacity: .55; cursor: default; }
+    #pdf .button { margin: 4px 0; }
     .exam-form .full-width { grid-column: 1 / -1; }
     .exam-form button, #novo-tutor button, #financeiro button { justify-self: start; }
     .quick-registration { padding-bottom: 14px; }
@@ -1517,6 +1522,340 @@ function animalHistory(id) {
   return all(examQuery + ' WHERE e.animal = ? ORDER BY e.id DESC', id);
 }
 
+const reportFields = {
+  nome: ['Pet', 120], tutor: ['Tutor', 120], especie: ['Espécie', 100], raca: ['Raça', 100],
+  sexo: ['Sexo', 40], veterinario: ['Veterinário solicitante', 100],
+  data: ['Data do exame', 10], idade: ['Idade', 120],
+  indicacao: ['Indicação', 1000], achados: ['Achados', 12000], conclusao: ['Conclusão', 4000]
+};
+const models = new Map([['Ultrassom', 'Ultrassonografia'], ['Raio-X', 'Radiografia']]);
+const imageLimit = 4 * 1024 * 1024;
+
+function reportAge(pet, date) {
+  if (pet.idade != null) {
+    const unit = pet.idade === 1 ? ({ dias: 'dia', meses: 'mês', anos: 'ano' })[pet.unidade] : pet.unidade;
+    return `Aprox. ${pet.idade} ${unit} em ${day(pet.referencia)}`;
+  }
+  if (!pet.nascimento || !date || pet.nascimento > date) return '';
+  const [year, month, d] = date.split('-').map(Number);
+  const [y, m, birthDay] = pet.nascimento.split('-').map(Number);
+  const months = (year - y) * 12 + month - m - Number(d < birthDay);
+  if (!months) {
+    const days = (Date.parse(date) - Date.parse(pet.nascimento)) / 86400000;
+    return days + (days === 1 ? ' dia' : ' dias');
+  }
+  const years = Math.floor(months / 12), rest = months % 12;
+  return [years && years + (years === 1 ? ' ano' : ' anos'),
+    rest && rest + (rest === 1 ? ' mês' : ' meses')].filter(Boolean).join(' e ');
+}
+
+function reportDefaults(exam) {
+  const pet = petProfile(exam.animal);
+  return { nome: exam.animal_nome, tutor: exam.tutor_nome, especie: pet.especie, raca: pet.raca,
+    sexo: pet.sexo, veterinario: exam.veterinario_solicitante, data: exam.data_exame,
+    idade: reportAge(pet, exam.data_exame), indicacao: exam.motivo };
+}
+
+function currentDraft(id, token, expected) {
+  const session = sessions.get(token);
+  if (session?.account !== 'admin' || session.expiresAt <= performance.now()) throw error('Acesso restrito.', 403);
+  const exam = get(`SELECT e.*, i.animal_nome, i.tutor_nome, r.dados, r.salvo_em, coalesce(r.revisao,0) AS revisao
+    FROM exames e LEFT JOIN exame_identificacao i ON i.exame_id=e.id
+    LEFT JOIN laudo_rascunhos r ON r.exame=e.id WHERE e.id=?`, id);
+  if (!exam) throw error('Exame não encontrado.', 404);
+  if (exam.publicado || !models.has(exam.tipo)) throw error('Exame indisponível para montagem. Volte ao prontuário.', 409);
+  if (expected !== undefined && exam.revisao !== expected) throw error('Outra edição foi salva. Confira a revisão atual antes de continuar.', 409);
+  return exam;
+}
+
+// Check PNG chunks and bound inflation before passing pixels to PDFKit.
+function checkPng(bytes, width, height) {
+  const channels = new Map([[0, 1], [2, 3], [4, 2], [6, 4]]).get(bytes[25]);
+  if (!channels || bytes[24] !== 8 || bytes.readUIntBE(26, 3) !== 0) return false;
+  const chunks = [];
+  let offset = 8;
+  while (offset < bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const end = offset + 8 + length;
+    const tag = bytes.toString('latin1', offset + 4, offset + 8);
+    if (end + 4 > bytes.length || crc32(bytes.subarray(offset + 4, end)) !== bytes.readUInt32BE(end)) return false;
+    if (offset === 8 ? tag !== 'IHDR' || length !== 13 : tag === 'IHDR') return false;
+    if (tag === 'IDAT') chunks.push(bytes.subarray(offset + 8, end));
+    if (tag === 'IEND') {
+      if (length || end + 4 !== bytes.length) return false;
+      const row = width * channels + 1;
+      const raw = inflateSync(Buffer.concat(chunks), { maxOutputLength: row * height });
+      if (raw.length !== row * height) return false;
+      for (let i = 0; i < raw.length; i += row) if (raw[i] > 4) return false;
+      return true;
+    }
+    offset = end + 4;
+  }
+  return false;
+}
+
+async function readImage(file) {
+  if (!file.size || file.size > imageLimit) throw error('Cada imagem deve ter até 4 MB e não pode estar vazia.');
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const png = file.type === 'image/png' && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+  const jpg = file.type === 'image/jpeg' && bytes.length > 20 && bytes.readUIntBE(0, 3) === 0xffd8ff && bytes.readUInt16BE(bytes.length - 2) === 0xffd9;
+  const invalid = error('Imagem inválida. Use JPEG ou PNG de 8 bits sem entrelaçamento, até 8 megapixels.');
+  if (!png && !jpg) throw invalid;
+  const { PDFDocument } = await import('pdfkit');
+  try {
+    const { width, height, bits, colorSpace } = png ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+      : new PDFDocument({ autoFirstPage: false }).openImage(bytes);
+    if (!(width > 0 && height > 0 && width * height <= 8000000) ||
+        (png && !checkPng(bytes, width, height)) || (jpg && (bits !== 8 || !colorSpace || !bytes.includes(Buffer.from([255, 218]))))) throw invalid;
+    return { bytes, tipo: file.type };
+  } catch { throw invalid; }
+}
+
+async function saveDraft(req, id, token) {
+  const form = await formData(req);
+  const rev = field(form, 'revisao', 16, 'Revisão');
+  if (!/^(0|[1-9]\d*)$/.test(rev)) throw error('Revisão inválida.');
+  const expected = Number(rev);
+  currentDraft(id, token, expected);
+  const allowed = new Set([...Object.keys(reportFields), 'revisao', 'ordem', 'imagens']);
+  for (const key of form.keys()) if (!allowed.has(key)) throw error('Campo não permitido.');
+  const data = {};
+  for (const [key, [label, max]] of Object.entries(reportFields)) data[key] = field(form, key, max, label);
+  if (data.data && (!validDay(data.data) || data.data > localDay.format(new Date()))) throw error('Confira a data do exame.');
+  const order = form.getAll('ordem'), files = form.getAll('imagens');
+  const refs = order.filter(ref => ref !== 'nova');
+  if (order.length > 8 || order.length !== refs.length + files.length || new Set(refs).size !== refs.length ||
+      refs.some(ref => typeof ref !== 'string' || !/^[1-8]$/.test(ref))) throw error('Confira a ordem e o limite de 8 imagens.');
+  if (files.reduce((n, file) => n + file.size, 0) > 4 * imageLimit) throw error('O total das imagens excede 16 MB.');
+  const added = [];
+  for (const file of files) added.push(await readImage(file));
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    currentDraft(id, token, expected);
+    const images = order.map(ref => ref === 'nova' ? added.shift() :
+      get('SELECT tipo, bytes FROM laudo_rascunho_imagens WHERE exame=? AND ordem=?', id, ref));
+    if (images.some(image => !image)) throw error('Imagem ausente nesta revisão.', 409);
+    if (images.reduce((sum, image) => sum + image.bytes.length, 0) > 4 * imageLimit) throw error('O total das imagens excede 16 MB.');
+    run(`INSERT INTO laudo_rascunhos(exame,revisao,dados,salvo_em) VALUES(?,?,?,?)
+      ON CONFLICT(exame) DO UPDATE SET revisao=excluded.revisao,dados=excluded.dados,salvo_em=excluded.salvo_em`,
+      id, expected + 1, JSON.stringify(data), recordedNow());
+    run('DELETE FROM laudo_rascunho_imagens WHERE exame=?', id);
+    images.forEach(({ tipo, bytes }, i) => run('INSERT INTO laudo_rascunho_imagens(exame,ordem,tipo,bytes) VALUES(?,?,?,?)', id, i + 1, tipo, bytes));
+    db.exec('COMMIT');
+  } catch (failure) {
+    db.exec('ROLLBACK');
+    throw failure;
+  }
+}
+
+async function buildReport(exam, images) {
+  const { PDFDocument } = await import('pdfkit');
+  const model = models.get(exam.tipo);
+  const data = JSON.parse(exam.dados);
+  // Freeze PDF metadata (including the file ID) for both representations.
+  const doc = new PDFDocument({ size: 'A4', margin: 48, info: {
+    Title: model + ' - Exame ' + exam.id, CreationDate: new Date(exam.salvo_em.replace(' ', 'T') + 'Z')
+  } });
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    doc.on('error', reject);
+    doc.on('data', chunk => {
+      size += chunk.length;
+      if (size <= 24 * 1024 * 1024) chunks.push(chunk);
+    });
+    doc.on('end', () => size > 24 * 1024 * 1024
+      ? reject(error('PDF muito grande. Reduza as imagens e salve novamente.', 413))
+      : resolve(Buffer.concat(chunks)));
+    const header = title => {
+      doc.fillColor('#62268B').font('Helvetica-Bold').fontSize(12).text('ANIMAGEM    /    DIAGNÓSTICO POR IMAGEM');
+      doc.moveDown(0.7).fontSize(24).fillColor('#331549').text(title);
+      doc.font('Helvetica').fontSize(11).fillColor('#63576C').text(`Exame ${exam.id}     /     Revisão ${exam.revisao}     /     Modelo provisório`);
+      doc.moveDown(1.6);
+    };
+    header(model);
+    for (const [key, [label, max]] of Object.entries(reportFields)) {
+      if (!data[key]) continue;
+      if (doc.y > 730) doc.addPage();
+      doc.font('Helvetica-Bold').fillColor('#62268B').fontSize(11).text(label, { continued: max < 1000 });
+      doc.fillColor('#241C30').font('Helvetica').fontSize(12).text((max < 1000 ? '    ' : '') +
+        (key === 'data' ? day(data[key]) : data[key]), { lineGap: 3 });
+      doc.moveDown(0.65);
+    }
+    for (const image of images) {
+      doc.addPage();
+      header(model + '   /   Imagem ' + image.ordem);
+      doc.image(Buffer.from(image.bytes), 48, 150, { fit: [doc.page.width - 96, 620], align: 'center', valign: 'center' });
+    }
+    doc.end();
+  });
+}
+
+async function reportRoute(req, res, match, params, token) {
+  const id = idValue(match[1]);
+  const action = match[2];
+  const exam = currentDraft(id, token);
+  if (!action && req.method === 'POST') {
+    await saveDraft(req, id, token);
+    return send(res, 204, '');
+  }
+  if (req.method !== 'GET') throw error('Método inválido.', 405);
+  if (!action) {
+    const images = all('SELECT ordem, length(bytes) AS size FROM laudo_rascunho_imagens WHERE exame=? ORDER BY ordem', id);
+    res.setHeader('Content-Security-Policy', res.getHeader('Content-Security-Policy') + "; img-src 'self' blob:");
+    return send(res, 200, reportPage(exam, images));
+  }
+  const revision = idValue(field(params, 'revisao', 16, 'Revisão'));
+  if (exam.revisao !== revision) throw error('Revisão desatualizada. Recarregue o montador.', 409);
+  if (match[3]) {
+    const image = get('SELECT tipo, bytes FROM laudo_rascunho_imagens WHERE exame=? AND ordem=?', id, match[3]);
+    if (!image) throw error('Imagem não encontrada.', 404);
+    return send(res, 200, image.bytes, image.tipo);
+  }
+  const images = all('SELECT ordem, bytes FROM laudo_rascunho_imagens WHERE exame=? ORDER BY ordem', id);
+  const pdf = await buildReport(exam, images);
+  currentDraft(id, token, revision);
+  const disposition = action === 'baixar' ? 'attachment' : 'inline';
+  res.setHeader('Content-Disposition', `${disposition}; filename="laudo-${id}-r${revision}.pdf"`);
+  return send(res, 200, pdf, 'application/pdf');
+}
+
+function reportEditor(images) {
+  const form = document.querySelector('#rascunho');
+  const gallery = document.querySelector('#galeria');
+  const message = document.querySelector('#aviso');
+  const picker = document.querySelector('#incluir');
+  let dirty = false;
+  function warn(text) {
+    message.textContent = text;
+    message.className = 'form-error';
+    message.scrollIntoView({ block: 'center' });
+  }
+  function changed() {
+    dirty = true;
+    document.querySelector('#pdf').hidden = true;
+    message.textContent = 'Alterações não salvas. Salve para gerar o PDF atualizado.';
+    message.className = 'muted';
+    document.querySelector('#estado').textContent = 'Alterações não salvas';
+  }
+  window.addEventListener('beforeunload', event => {
+    if (dirty) { event.preventDefault(); event.returnValue = true; }
+  });
+  form.addEventListener('input', event => {
+    if (event.target !== picker) changed();
+  });
+  form.elements.data.addEventListener('change', () => {
+    form.elements.idade.value = '';
+    form.elements.idade.placeholder = 'Confira a idade na nova data';
+  });
+  function draw() {
+    gallery.replaceChildren();
+    images.forEach((item, i) => {
+      const card = document.createElement('article');
+      const image = document.createElement('img');
+      image.alt = 'Imagem ' + (i + 1);
+      image.src = item.url || location.pathname + '/imagem/' + item.ordem + '?revisao=' + form.elements.revisao.value;
+      const link = document.createElement('a');
+      link.href = image.src;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.append(image);
+      const controls = document.createElement('div');
+      controls.className = 'pet-actions';
+      controls.append('Imagem ' + (i + 1));
+      for (const [label, offset] of [['Subir', -1], ['Descer', 1], ['Remover', 0]]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'button-secondary';
+        button.textContent = label;
+        button.setAttribute('aria-label', label + ' imagem ' + (i + 1));
+        button.disabled = !images[i + offset];
+        button.onclick = () => {
+          images.splice(i, 1);
+          if (offset) images.splice(i + offset, 0, item);
+          else if (item.url) URL.revokeObjectURL(item.url);
+          changed();
+          draw();
+          (gallery.children[i + offset]?.querySelector('a') || picker).focus();
+        };
+        controls.append(button);
+      }
+      card.append(link, controls);
+      gallery.append(card);
+    });
+  }
+  draw();
+  picker.onchange = () => {
+    const files = [...picker.files];
+    picker.value = '';
+    if (!files.length) return;
+    if (files.some(file => !['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 4194304) ||
+        images.length + files.length > 8 || [...images, ...files].reduce((n, file) => n + file.size, 0) > 16777216) {
+      return warn('Seleção recusada. Confira o formato, a quantidade e o tamanho das imagens.');
+    }
+    for (const file of files) images.push({ file, size: file.size, url: URL.createObjectURL(file) });
+    changed();
+    draw();
+  };
+  form.querySelector('[type=submit]').disabled = false;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const body = new FormData(form);
+    for (const image of images) {
+      body.append('ordem', image.file ? 'nova' : image.ordem);
+      if (image.file) body.append('imagens', image.file);
+    }
+    form.inert = true;
+    try {
+      const response = await fetch(location.pathname, { method: 'POST', body });
+      if (response.status === 204) {
+        dirty = false;
+        location.replace(location.pathname);
+        return;
+      }
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      warn(page.querySelector('[role=alert]')?.textContent || 'Não foi possível salvar o rascunho.');
+      if (response.status === 409) document.querySelector('#recarregar').hidden = false;
+    } catch {
+      warn('Falha de comunicação. Confira a conexão e tente novamente.');
+    } finally {
+      form.inert = false;
+    }
+  };
+}
+
+function reportPage(exam, images) {
+  const values = exam.dados ? JSON.parse(exam.dados) : reportDefaults(exam);
+  const path = '/exames/' + exam.id;
+  const rev = exam.revisao;
+  return page('Montar laudo', `<section class="pet-form">
+    <div class="chart-heading"><h2>${models.get(exam.tipo)}</h2><strong id="estado">${rev ? 'Revisão ' + rev + ' salva' : 'Novo rascunho'}</strong></div>
+    <p><a href="${path}">Prontuário Nº ${exam.id}</a> · Modelo provisório</p>
+    <p id="pdf">${rev ? `<a class="button" href="${path}/montador/previa?revisao=${rev}" target="_blank" rel="noopener">Pré-visualizar PDF</a>
+      <a class="button button-secondary" href="${path}/montador/baixar?revisao=${rev}">Baixar PDF</a>` : 'Salve o rascunho para gerar a prévia e baixar o PDF.'}</p>
+    <h3>Identificação do exame</h3>
+    <p class="muted">Confira os dados. As alterações valem somente para o laudo. Deixe em branco o que desconhecer.</p>
+    <noscript>Ative o JavaScript para editar e salvar as imagens do laudo.</noscript>
+    <form class="exam-form" id="rascunho" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="revisao" value="${rev}">
+      ${Object.entries(reportFields).map(([key, [label, max]]) => max >= 1000
+        ? `<label class="full-width">${label}<textarea name="${key}" maxlength="${max}">${esc(values[key] ?? '')}</textarea></label>`
+        : `<label>${label}<input type="${key === 'data' ? 'date' : 'text'}" name="${key}" maxlength="${max}" value="${esc(values[key] ?? '')}"></label>`).join('')}
+      <div class="full-width">
+        <h3>Imagens do laudo</h3>
+        <p class="muted">Até 8 imagens JPEG ou PNG de 8 bits sem entrelaçamento. Máximo de 8 megapixels e 4 MB por imagem, 16 MB no total. Selecione uma miniatura para ampliar.</p>
+        <label>Adicionar imagens<input id="incluir" type="file" multiple accept="image/jpeg,image/png"></label>
+        <div id="galeria"></div>
+        <p role="status" id="aviso">${rev ? 'Rascunho salvo em ' + formatDate(exam.salvo_em) + '.' : 'Nenhuma revisão salva.'}</p>
+        <p hidden id="recarregar"><a href="${path}/montador">Recarregar versão salva e descartar alterações locais</a></p>
+        <div class="pet-actions"><button type="submit" disabled>Salvar rascunho</button><a class="button button-secondary" href="${path}">Voltar ao prontuário</a></div>
+      </div>
+    </form>
+    <p class="muted">Salvar ou baixar não publica o laudo. Para publicar, <a href="${path}/laudo">anexe o PDF conferido</a> no fluxo de publicação.</p>
+    </section><script>(${reportEditor.toString()})(${JSON.stringify(images)})</script>`, 'admin');
+}
+
 function chart(exam, user) {
   const previous = animalHistory(exam.animal).filter(item => item.id < exam.id && allowed(user, item));
   return `<section><div class="chart-heading"><h2>${esc(exam.tipo)}</h2>${examStatus(exam)}</div>
@@ -1527,6 +1866,7 @@ function chart(exam, user) {
       <p>Pedido em ${formatDate(exam.criado)}</p>
     </div>
     <h3>Motivo do exame</h3><p>${esc(exam.motivo)}</p>
+    ${user === 'admin' && !exam.publicado ? `<a class="button button-secondary" href="/exames/${exam.id}/montador">Montar laudo</a>` : ''}
     <a class="button" href="/exames/${exam.id}/laudo">${exam.publicado ? 'Abrir laudo' : 'Anexar e publicar laudo'}</a>
     ${user === 'admin' ? `<p><a href="/animais/${exam.animal}">Ver histórico completo do animal</a></p>` : ''}</section>
     ${user === 'admin' ? `<section><h2>Editar veterinário solicitante</h2>
@@ -1903,6 +2243,30 @@ const detailsSchema = `CREATE TABLE animal_detalhes (
     OR (nascimento IS NULL AND idade IS NOT NULL AND unidade IS NOT NULL AND referencia IS NOT NULL))
 )`;
 
+const draftSchema = `CREATE TABLE laudo_rascunhos (
+  exame INTEGER PRIMARY KEY REFERENCES exames(id),
+  revisao INTEGER NOT NULL CHECK (typeof(revisao) = 'integer' AND revisao > 0),
+  dados TEXT NOT NULL CHECK (json_valid(dados)),
+  salvo_em TEXT NOT NULL
+)`;
+const draftImageSchema = `CREATE TABLE laudo_rascunho_imagens (
+  exame INTEGER NOT NULL REFERENCES laudo_rascunhos(exame),
+  ordem INTEGER NOT NULL CHECK (ordem BETWEEN 1 AND 8),
+  tipo TEXT NOT NULL CHECK (tipo IN ('image/png','image/jpeg')),
+  bytes BLOB NOT NULL CHECK (length(bytes) BETWEEN 1 AND 4194304),
+  PRIMARY KEY (exame, ordem)
+)`;
+
+function migrateDrafts(version) {
+  if (version >= 6) return;
+  if (get("SELECT 1 FROM sqlite_schema WHERE lower(name) IN ('laudo_rascunhos','laudo_rascunho_imagens')")) {
+    throw new MigrationError('Estrutura parcial de rascunhos.');
+  }
+  db.exec(draftSchema);
+  db.exec(draftImageSchema);
+  db.exec('PRAGMA user_version = 6');
+}
+
 function validateStructure() {
   const tables = new Map(all("SELECT name, sql FROM sqlite_schema WHERE type='table'")
     .map(({ name, sql }) => [name.toLowerCase(), sqlTokens(sql)]));
@@ -1920,6 +2284,8 @@ function validateStructure() {
   requireTable('clinicas', clinicSchema);
   requireTable('recebimentos', receiptsSchema);
   requireTable('estornos', reversalsSchema);
+  requireTable('laudo_rascunhos', draftSchema);
+  requireTable('laudo_rascunho_imagens', draftImageSchema);
   requireTable('animal_situacao_historico', situationSchema);
 
   // Some installations already had financial columns when the requesting vet
@@ -2016,7 +2382,7 @@ function validateReceipts() {
 }
 
 function migrateIdentities(version) {
-  if ([1, 2, 3, 4, 5].includes(version)) return;
+  if ([1, 2, 3, 4, 5, 6].includes(version)) return;
   const tables = ['tutores', 'animais'];
   const existing = get("SELECT 1 FROM sqlite_schema WHERE name = 'exame_identificacao' COLLATE NOCASE");
   const revisions = tables.map(table => all(`PRAGMA table_info(${table})`)
@@ -2100,6 +2466,7 @@ try {
     db.exec('PRAGMA user_version = 4');
   }
   migrateReceipts(version);
+  migrateDrafts(version);
   validateStructure();
   loadClinics();
   if (version >= 1) validateOwners();
@@ -2232,6 +2599,8 @@ createServer(async (req, res) => {
       if (url.search) throw error('Envie os dados do exame somente pelo formulário.');
       return await createExam(req, res, user);
     }
+    const draft = path.match(/^\/exames\/(\d+)\/montador(?:\/(previa|baixar|imagem\/([1-8])))?$/);
+    if (draft) return await reportRoute(req, res, draft, url.searchParams, token);
     const examPath = path.match(/^\/exames\/(\d+)(\/publicar|\/laudo|\/substituir-pdf|\/conferir-financeiro|\/desfazer-baixa|\/receber|\/veterinario-solicitante)?$/);
     if (examPath) {
       const exam = get(examQuery + ' WHERE e.id = ?', examPath[1]);
