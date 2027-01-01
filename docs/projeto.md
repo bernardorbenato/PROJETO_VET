@@ -93,9 +93,15 @@ Só a veterinária pode arquivar, reativar, registrar falecimento ou corrigir um
 
 O formulário de exames só oferece pets ativos. O servidor verifica a situação dentro da transação do pedido. A restrição não se aplica à conclusão e à publicação de pedidos existentes. O histórico permanece vinculado ao pet e os snapshots de exames não são alterados.
 
+### Pesquisas e filtros (Fase 03)
+
+A pesquisa por GET usa `busca` em Pets e Tutores. O servidor restringe essas rotas à veterinária e combina a situação vigente do pet com a pesquisa. Funções SQLite registradas na conexão normalizam nomes e telefones para comparação parcial literal com parâmetros vinculados. Apenas entradas com dígitos e caracteres de formatação telefônica podem pesquisar o telefone. A normalização não altera os cadastros e pode exigir varredura das linhas em bases maiores.
+
+No painel, `tipo` aceita Todos, Ultrassom e Raio-X. A consulta mantém a restrição de publicação e conta solicitante para perfis externos, independentemente da modalidade. O filtro não modifica prontuários ou o Financeiro. A versão do banco permanece 3.
+
 ### Evolução planejada da Animagem 2.0
 
-O plano inclui ampliação da pesquisa, filtros por modalidade, cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
+O plano inclui cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
 
 ## Piloto remoto com dados fictícios
 

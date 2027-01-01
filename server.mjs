@@ -350,6 +350,8 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
       .portal h1 { font-size: 1.8rem; }
       .portal h2 { font-size: 1.15rem; }
       section, article, .exam-card { padding: 16px; }
+      .tutor-search label { flex-basis: 100%; }
+      .tutor-search :is(button, .button) { flex: 1 1 auto; }
       .pet-actions { gap: 9px; width: 100%; }
       .pet-actions :is(.button,button) { flex: 1 1 auto; padding-inline: 10px; font-size: .9rem; }
       .exam-card { grid-template-columns: minmax(0,1fr) auto; gap: 14px 6px; }
@@ -762,6 +764,30 @@ function examCard(exam) {
     <a class="button button-secondary" href="/exames/${exam.id}">Abrir prontuário</a></article>`;
 }
 
+function examDashboard(user, params) {
+  validateFilters(params, ['tipo']);
+  const types = ['Todos', 'Ultrassom', 'Raio-X'];
+  const type = params.get('tipo') ?? 'Todos';
+  if (!types.includes(type)) throw error('Escolha Todos, Ultrassom ou Raio-X.');
+  const admin = user === 'admin';
+  const access = admin ? '1' : 'e.publicado = 1 AND e.solicitante = ?';
+  const args = admin ? [] : [user];
+  const filtered = type !== 'Todos';
+  if (filtered) args.push(type);
+  const exams = all(`${examQuery} WHERE ${access}${filtered ? ' AND e.tipo = ?' : ''}
+    ORDER BY e.publicado ASC, e.id DESC`, ...args);
+  const tabs = `<nav class="pet-tabs" aria-label="Modalidade dos exames">${types.map(label =>
+    `<a href="${label === 'Todos' ? '/' : '/?tipo=' + label}"${type === label ? ' aria-current="page"' : ''}>${label}</a>`
+  ).join('')}</nav>`;
+  if (filtered && !exams.length) {
+    return tabs + `<article class="empty">Nenhum exame de ${type} encontrado. <a href="/">Limpar filtro</a></article>`;
+  }
+  const pending = admin
+    ? examGroup('Aguardando laudo', exams.filter(exam => !exam.publicado), 'Nenhum exame aguardando laudo.')
+    : '';
+  return tabs + pending + examGroup('Laudos publicados', exams.filter(exam => exam.publicado), 'Nenhum exame disponível.');
+}
+
 function examGroup(title, exams, empty) {
   return `<h2 class="section-heading">${title} <span>${exams.length}</span></h2>
     ${exams.map(examCard).join('') || `<article class="empty">${empty}</article>`}`;
@@ -933,17 +959,68 @@ async function changeSituation(req, res, id, user) {
   return redirect(res, '/animais/' + id + '?situacao=salva');
 }
 
-function petList(state) {
+function validateFilters(params, allowed) {
+  for (const [key, value] of params) {
+    if (!allowed.includes(key) || params.getAll(key).length !== 1 || /[\u0000-\u001f\u007f\ufffd]/u.test(value)) {
+      throw error('Parâmetros de pesquisa inválidos. Confira os filtros e tente novamente.');
+    }
+  }
+}
+
+const normalizeName = value => (value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const digits = value => (value ?? '').replace(/\D/g, '');
+db.function('nome_busca', { deterministic: true }, normalizeName);
+db.function('telefone_busca', { deterministic: true }, digits);
+
+function registrySearch(params, pets = false) {
+  validateFilters(params, pets ? ['busca', 'situacao'] : ['busca']);
+  if (params.get('busca')?.length > 100) throw error('Busca: use até 100 caracteres.');
+  const query = field(params, 'busca', 100, 'Busca');
+  if (!query) return { query, condition: '1', args: [] };
+  const name = normalizeName(query);
+  if (!name) throw error('Informe um nome ou telefone para buscar.');
+  const conditions = ['instr(nome_busca(t.nome), ?) > 0'];
+  const args = [name];
+  if (pets) {
+    conditions.push('instr(nome_busca(a.nome), ?) > 0');
+    args.push(name);
+  }
+  // A palavra "Sol" ou um nome como "Bia 2" nunca deve pesquisar telefones.
+  if (/^[\d\s()+.-]+$/.test(query) && /\d/.test(query)) {
+    conditions.push('instr(telefone_busca(t.telefone), ?) > 0');
+    args.push(digits(query));
+  }
+  return { query, condition: conditions.join(' OR '), args };
+}
+
+function searchForm(query, state) {
+  const path = state ? '/animais' : '/tutores';
+  const clear = state ? path + '?situacao=' + state : path;
+  return `<section><form class="tutor-search" role="search" action="${path}">
+    ${state ? `<input type="hidden" name="situacao" value="${state}">` : ''}
+    <label>${state ? 'Buscar por pet, tutor ou telefone' : 'Buscar por nome ou telefone'}
+      <input type="search" name="busca" maxlength="100" value="${esc(query)}"></label>
+    <button>Buscar</button>${query ? `<a class="button button-secondary" href="${clear}">Limpar busca</a>` : ''}
+  </form></section>`;
+}
+
+function petList(params) {
+  const { query, condition, args } = registrySearch(params, true);
+  const state = params.get('situacao') ?? 'ativo';
   if (!Object.hasOwn(situationTabs, state)) throw error('Situação inválida.');
+  const suffix = query ? '&amp;' + new URLSearchParams({ busca: query }) : '';
   const tabs = `<nav class="pet-tabs" aria-label="Situação dos pets">${Object.entries(situationTabs).map(([key, label]) =>
-    `<a href="/animais?situacao=${key}"${key === state ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+    `<a href="/animais?situacao=${key}${suffix}"${key === state ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+  const controls = tabs + searchForm(query, state);
   const pets = all(`SELECT a.id, a.nome, t.id AS tutor_id, t.nome AS responsavel
-    FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id WHERE ${situationSQL} = ?`, state);
+    FROM animais a LEFT JOIN tutores t ON t.id = a.tutor_id
+    WHERE ${situationSQL} = ? AND (${condition})`, state, ...args);
   const collator = new Intl.Collator('pt-BR', { sensitivity: 'accent' });
   pets.sort((a, b) => collator.compare(a.nome, b.nome) || a.id - b.id);
-  if (!pets.length) return tabs + `<article class="empty"><h2>${state === 'falecido' ? 'Nenhum falecimento registrado' :
+  if (!pets.length && query) return controls + '<article class="empty">Nenhum pet encontrado nesta aba. Tente outro nome ou telefone.</article>';
+  if (!pets.length) return controls + `<article class="empty"><h2>${state === 'falecido' ? 'Nenhum falecimento registrado' :
     'Nenhum pet ' + situationNames[state].toLowerCase()}</h2></article>`;
-  return tabs + pets.map(pet => `<article class="pet-card">
+  return controls + pets.map(pet => `<article class="pet-card">
     <div class="pet-summary">${icon('pets')}<h2><a href="/animais/${pet.id}">${esc(pet.nome)}</a> <span class="pet-id">#${pet.id}</span></h2>
     <div class="muted">Tutor · ${pet.tutor_id
       ? `<a href="/tutores/${pet.tutor_id}">${esc(pet.responsavel)}</a>` : 'Vínculo não encontrado'}</div></div>
@@ -1264,16 +1341,16 @@ function chart(exam, user) {
 }
 
 function tutorList(params, form = new URLSearchParams(), message = '') {
-  const query = input(params, 'busca', 100).toLowerCase();
-  const tutors = all('SELECT * FROM tutores ORDER BY nome, id').filter(tutor =>
-    tutor.nome.toLowerCase().includes(query) || tutor.telefone.includes(query));
-  return `<section><form class="tutor-search" action="/tutores"><label>Buscar por nome ou telefone
-    <input name="busca" value="${esc(query)}"></label><button>Buscar</button></form></section>
+  const { query, condition, args } = registrySearch(params);
+  const tutors = all(`SELECT t.id, t.nome, t.telefone FROM tutores t WHERE ${condition} ORDER BY t.nome, t.id`, ...args);
+  const results = tutors.map(tutor => `<article class="tutor-row"><a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a> · ${esc(tutor.telefone)}</article>`).join('')
+    || '<article class="empty">Nenhum tutor encontrado.</article>';
+  return `${searchForm(query)}${query ? results : ''}
     <section id="novo-tutor"><h2>Novo tutor</h2>${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}<form method="post" action="/tutores">
     <label>Nome<input name="nome" maxlength="100" value="${esc(input(form, 'nome', 100))}" required></label>
     <label>Telefone fictício<input name="telefone" type="tel" maxlength="30" value="${esc(input(form, 'telefone', 30))}" required></label>
     <button>Cadastrar tutor</button></form></section>
-    ${tutors.map(tutor => `<article class="tutor-row"><a href="/tutores/${tutor.id}">${esc(tutor.nome)}</a> · ${esc(tutor.telefone)}</article>`).join('') || '<p>Nenhum tutor encontrado.</p>'}`;
+    ${query ? '' : results}`;
 }
 
 function tutorEditPage(res, user, id, values, status = 200, message = '') {
@@ -1763,14 +1840,7 @@ createServer(async (req, res) => {
       return redirect(res, '/', cookieName + '=; Max-Age=0' + cookieFlags);
     }
     if (path === '/' && req.method === 'GET') {
-      const exams = user === 'admin'
-        ? all(examQuery + ' ORDER BY e.publicado ASC, e.id DESC')
-        : all(examQuery + ' WHERE e.publicado = 1 AND e.solicitante = ? ORDER BY e.id DESC', user);
-      const pending = user === 'admin'
-        ? examGroup('Aguardando laudo', exams.filter(exam => !exam.publicado), 'Nenhum exame aguardando laudo.')
-        : '';
-      return send(res, 200, page('Exames', pending +
-        examGroup('Laudos publicados', exams.filter(exam => exam.publicado), 'Nenhum exame disponível.'), user, {
+      return send(res, 200, page('Exames', examDashboard(user, url.searchParams), user, {
         active: 'exams',
         action: user === 'admin' ? '<a class="button" href="/novo">Novo exame</a>' : ''
       }));
@@ -1864,7 +1934,7 @@ createServer(async (req, res) => {
       return send(res, 200, page(tutor.nome, notice + tutorDetail(tutor), user, { active: 'tutors' }));
     }
     if (user === 'admin' && path === '/animais' && req.method === 'GET') {
-      return send(res, 200, page('Pets', petList(url.searchParams.get('situacao') ?? 'ativo'), user, {
+      return send(res, 200, page('Pets', petList(url.searchParams), user, {
         active: 'pets', action: '<a class="button" href="/animais/novo">Novo pet</a>'
       }));
     }

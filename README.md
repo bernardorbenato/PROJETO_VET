@@ -49,6 +49,14 @@ A senha comum das contas locais está definida no trecho de demonstração da fu
 3. Entre como Outra clínica e tente abrir o mesmo endereço de exame e de arquivo. Ambos devem retornar 404.
 4. Volte à conta Veterinária, abra o histórico do animal e registre outro exame usando o cadastro existente.
 
+## Pesquisas e filtros
+
+- Em **Pets**, a veterinária pode buscar parte do nome do pet, do tutor ou do telefone. A busca acompanha as abas **Ativos**, **Arquivados** e **Obituário**. **Limpar busca** mantém a aba atual.
+- Em **Tutores**, pesquise por nome ou telefone. As duas buscas aceitam até 100 caracteres e ignoram acentos e diferenças entre maiúsculas e minúsculas. Para pesquisar um telefone, digite os números com ou sem formatação. Texto misturado com dígitos pesquisa apenas nomes.
+- Em **Exames**, escolha **Ultrassom** ou **Raio-X**. Use **Todos** para limpar o filtro. As pendências continuam primeiro para a veterinária. As outras contas só consultam seus próprios exames publicados.
+
+A busca fica na URL e pode aparecer no histórico do navegador. Evite compartilhar endereços com dados pessoais.
+
 ## Pets, tutores e prontuários
 
 Somente a conta **Veterinária** administra pets e tutores. As clínicas e os profissionais autônomos continuam consultando os próprios exames publicados e seus arquivos.
