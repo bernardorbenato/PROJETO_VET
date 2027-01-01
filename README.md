@@ -138,9 +138,13 @@ O prontuário e a página do laudo mostram o nome para as contas que já podem c
 
 ## Montar laudo (RF07/RF08)
 
-Na conta **Veterinária**, abra um exame aguardando laudo e escolha **Montar laudo**. A modalidade seleciona o relatório abdominal de ultrassonografia ou o modelo provisório de radiografia. Confira os nomes históricos do pedido, os dados complementares atuais e a indicação. Ajustes nessa cópia só afetam o laudo. Com nascimento e data de realização conhecidos, a idade inicial corresponde à data do exame. Uma estimativa conserva sua referência. Se alterar a data, confira e preencha novamente a idade. Achados e conclusão são manuais.
+Na conta **Veterinária**, abra um exame aguardando laudo e escolha **Montar laudo**. A modalidade seleciona o relatório abdominal de ultrassonografia ou o laudo radiográfico A4. Confira os nomes históricos do pedido, os dados complementares atuais e a indicação. Ajustes nessa cópia só afetam o laudo. Com nascimento e data de realização conhecidos, a idade inicial corresponde à data do exame. Uma estimativa conserva sua referência. Se alterar a data, confira e preencha novamente a idade. Achados e conclusão são manuais.
 
 No **Ultrassom**, marque apenas as condições conhecidas e preencha os campos por órgão, as observações e a impressão diagnóstica. Achados e conclusão de rascunhos anteriores continuam editáveis em separado. Os campos vazios não geram descrições clínicas. O PDF A4 numera as páginas, preserva a ordem das imagens em duas colunas e reserva espaços sem assinatura nem QR Code ativo.
+
+Na **Radiografia**, confira os dados do paciente, proprietário e requisitante. Preencha cada região examinada com suas projeções e seu relatório descritivo. Use **Adicionar região** ou **Remover região** antes de salvar. Aceitam-se até 32 regiões, com até 160 caracteres para o nome, 500 para projeções e 12.000 para a descrição. Blocos vazios são descartados. Achados e conclusão de rascunhos antigos continuam separados e editáveis. Informe manualmente a impressão diagnóstica, a cidade e a data do laudo, independente da data do exame.
+
+O laudo radiográfico A4 reserva espaço para assinatura e QR Code. Cada imagem tem uma página própria com identificação, cabeçalho, rodapé e número da página. A escala de exibição respeita as proporções e mantém as dimensões originais em pixels. Use imagens JPEG ou PNG exportadas, sem dados de terceiros nos exemplos.
 
 A marca do laudo usa o JPEG privado em `.local/branding/animagem.jpeg` junto ao servidor. Sem esse recurso, o cabeçalho usa texto. Configure o nome profissional e o registro somente no ambiente autorizado, em `VET_LAUDO_PROFISSIONAL` e `VET_LAUDO_CRMV`. Valores ausentes ficam em branco. Confira esses dados na prévia antes de publicar. Se a configuração privada mudar, gere novamente a prévia e o download. Não versione referências, credenciais, marca, identificação profissional nem PDFs.
 
@@ -148,7 +152,7 @@ Adicione até **16 imagens no ultrassom** ou **8 na radiografia**. Use JPEG ou P
 
 **Pré-visualizar PDF** e **Baixar PDF** geram a mesma revisão salva pelo PDFKit. Se o PDF exceder 24 MB, reduza as imagens. Confira o arquivo e, separadamente, use **Anexar e publicar laudo** no prontuário. Também é possível enviar um PDF externo. As imagens do rascunho entram no PDF, sem criar anexos avulsos. Após a publicação, o montador fica bloqueado.
 
-A versão 6 adiciona duas tabelas de rascunhos e imagens. A versão 7 amplia o limite de ordem das imagens de 8 para 16 sem converter os textos anteriores. Antes de atualizar qualquer ambiente existente siga **Atualização segura**. Para testar em ambiente isolado use `node --test tests/montador-laudos.test.mjs tests/modelo-ultrassonografia.test.mjs tests/migracao-cadastral.test.mjs`.
+A versão 6 adiciona duas tabelas de rascunhos e imagens. A versão 7 amplia o limite de ordem das imagens de 8 para 16 sem converter os textos anteriores. Antes de atualizar qualquer ambiente existente siga **Atualização segura**. Para testar em ambiente isolado use `node --test tests/montador-laudos.test.mjs tests/modelo-ultrassonografia.test.mjs tests/modelo-radiografia.test.mjs tests/migracao-cadastral.test.mjs`.
 
 ## Publicação e substituição de PDFs (A03)
 

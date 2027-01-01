@@ -200,7 +200,7 @@ test('Texto livre v6 permanece integral, sem classificação, mesmo ao editar no
   assert.equal(rows('laudo_rascunhos')[0].revisao, 6);
 });
 
-test('Radiografia mantém oito imagens, os campos originais e o modelo provisório', async t => {
+test('Radiografia mantém oito imagens e os campos originais no modelo A4', async t => {
   const { call } = await setup(t);
   const rx = '/exames/2/montador';
   assert.doesNotMatch(await (await call(rx)).text(), /Condições do paciente|name="rins"/);
@@ -212,6 +212,6 @@ test('Radiografia mantém oito imagens, os campos originais e o modelo provisór
   const pdf = await task.promise;
   assert.equal(pdf.numPages, 9);
   const first = await (await pdf.getPage(1)).getTextContent();
-  assert.match(first.items.map(i => i.str).join(' '), /Modelo provisório/);
+  assert.match(first.items.map(i => i.str).join(' '), /Laudo radiográfico/);
   await task.destroy();
 });

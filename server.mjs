@@ -308,6 +308,8 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
     .chart-meta p { margin: 0; padding: 12px 16px; background: var(--paper); border-radius: 10px; min-width: 0; }
     .exam-form, .quick-registration, #novo-tutor form, .finance-confirm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
     .exam-form label, .exam-form fieldset, #novo-tutor label, .finance-confirm label { margin: 0; }
+    #regioes { display: grid; gap: 16px; min-width: 0; }
+    #regioes fieldset { padding-bottom: 14px; }
     .conditions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px 16px; }
     .conditions label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; }
     .report-heading { margin: 8px 0 0; background: var(--soft); color: var(--deep); padding: 12px 16px; border-radius: 9px; }
@@ -1545,10 +1547,41 @@ const ultrasoundFields = {
 };
 const maxImages = exam => exam.tipo === 'Ultrassom' ? 16 : 8;
 
-function ultrasoundData(form, exam) {
+const radiographyFields = {
+  ...reportFields, nome: ['Paciente', 120], tutor: ['Proprietário', 120], veterinario: ['Requisitante', 100],
+  cidade: ['Cidade', 120], data_laudo: ['Data do laudo', 10], impressao: ['Impressão diagnóstica', 4000]
+};
+const regionLimit = 32;
+const regionFields = { regiao: ['Região examinada', 160], projecoes: ['Projeções realizadas', 500],
+  descricao: ['Relatório descritivo', 12000] };
+
+function readRegions(form) {
+  const names = Object.keys(regionFields);
+  const columns = names.map(key => form.getAll(key));
+  const count = columns[0].length;
+  if (count > regionLimit || columns.some(values => values.length !== count)) {
+    throw error('Confira os campos de cada região e o limite de ' + regionLimit + ' regiões.');
+  }
+  return Array.from({ length: count }, (_, i) => {
+    const region = {};
+    names.forEach((key, j) => {
+      const [label, max] = regionFields[key];
+      const raw = columns[j][i];
+      if (typeof raw !== 'string') throw error('Valor inválido para ' + label);
+      const value = raw.replace(/\r\n?/g, '\n');
+      if (value.length > max || (key !== 'descricao' && value.includes('\n'))) {
+        throw error('Região ' + (i + 1) + ' · ' + label + ' aceita até ' + max + ' caracteres.');
+      }
+      region[key] = value;
+    });
+    return region;
+  }).filter(region => Object.values(region).some(value => value.trim()));
+}
+
+function reportData(form, exam, ultrasound) {
   const previous = JSON.parse(exam.dados || '{}');
   const data = { ...previous };
-  for (const [key, [label, max]] of Object.entries(ultrasoundFields)) {
+  for (const [key, [label, max]] of Object.entries(ultrasound ? ultrasoundFields : radiographyFields)) {
     if (!form.has(key)) continue;
     const entries = form.getAll(key);
     if (entries.length !== 1 || typeof entries[0] !== 'string') throw error('Valor inválido para ' + label);
@@ -1557,6 +1590,15 @@ function ultrasoundData(form, exam) {
     if (previous[key]?.replace(/\r\n?/g, '\n') === value) continue;
     if (value.length > max || (max < 1000 && value.includes('\n'))) throw error('Confira o campo ' + label + ' (máximo ' + max + ').');
     data[key] = value;
+  }
+  if (!ultrasound) {
+    if (data.data_laudo && (!validDay(data.data_laudo) || data.data_laudo > localDay.format(new Date()))) {
+      throw error('Confira a data do laudo.');
+    }
+    if (Object.keys(regionFields).some(key => form.has(key)) || form.has('editar_regioes')) {
+      data.regioes = readRegions(form);
+    }
+    return data;
   }
   const conditions = form.getAll('condicoes');
   if (conditions.some(item => !patientConditions.includes(item)) || new Set(conditions).size !== conditions.length) {
@@ -1657,13 +1699,11 @@ async function saveDraft(req, id, token) {
   const exam = currentDraft(id, token, expected);
   const limit = maxImages(exam);
   const ultrasound = exam.tipo === 'Ultrassom';
-  const keys = ultrasound ? [...Object.keys(ultrasoundFields), 'condicoes'] : Object.keys(reportFields);
+  const keys = ultrasound ? [...Object.keys(ultrasoundFields), 'condicoes'] :
+    [...Object.keys(radiographyFields), ...Object.keys(regionFields), 'editar_regioes'];
   const allowed = new Set([...keys, 'revisao', 'ordem', 'imagens']);
   for (const key of form.keys()) if (!allowed.has(key)) throw error('Campo não permitido.');
-  const data = ultrasound ? ultrasoundData(form, exam) : {};
-  if (!ultrasound) {
-    for (const [key, [label, max]] of Object.entries(reportFields)) data[key] = field(form, key, max, label);
-  }
+  const data = reportData(form, exam, ultrasound);
   if (data.data && (!validDay(data.data) || data.data > localDay.format(new Date()))) throw error('Confira a data do exame.');
   const order = form.getAll('ordem'), files = form.getAll('imagens');
   const refs = order.filter(ref => ref !== 'nova');
@@ -1696,7 +1736,8 @@ async function saveDraft(req, id, token) {
 
 const interpretationNotice = 'A interpretação do resultado deste exame e a conclusão diagnóstica são atos médicos, estes dependem da análise conjunta dos dados clínicos e demais exames do paciente - Consulte o médico veterinário responsável';
 
-function ultrasoundPdf(doc, exam, data, images) {
+function clinicalPdf(doc, exam, data, images) {
+  const rx = exam.tipo === 'Raio-X';
   const purple = '#512078', ink = '#282035', muted = '#635771', soft = '#F4EFF9';
   const left = 40, width = doc.page.width - 2 * left, end = 780;
   let y, pageNumber = 0;
@@ -1710,7 +1751,7 @@ function ultrasoundPdf(doc, exam, data, images) {
     if (pageNumber++) doc.addPage();
     if (brand) doc.image(brand, left, 8, { fit: [104, 88], align: 'center', valign: 'center' });
     else bold('Animagem', left, 39, 17);
-    bold('Ultrassonografia abdominal', 158, 30, 19);
+    bold(rx ? 'Laudo radiográfico' : 'Ultrassonografia abdominal', 158, 30, 19);
     text(`Exame ${exam.id}   /   Revisão ${exam.revisao}`, 159, 57, 10, muted);
     rule(94);
     rule(793);
@@ -1762,25 +1803,84 @@ function ultrasoundPdf(doc, exam, data, images) {
     y += 10;
   }
 
-  page();
-  const identity = ['nome','tutor','especie','raca','sexo','idade','data','veterinario','clinica'].filter(key => data[key]);
-  const column = width / 3;
-  for (let i = 0; i < identity.length; i += 3) {
-    const cells = identity.slice(i, i + 3).map(key => ({
-      label: ultrasoundFields[key][0], rows: lines(key === 'data' ? day(data[key]) : data[key], column - 22, 10)
-    }));
-    const height = 27 + Math.max(...cells.map(cell => cell.rows.length)) * 13;
-    room(height);
-    doc.rect(left, y, width, height).fill(soft);
-    cells.forEach(({ label, rows }, index) => {
-      const x = left + index * column + 10;
-      bold(label, x, y + 6, 9);
-      rows.forEach((row, j) => text(row, x, y + 20 + j * 13, 10));
-    });
-    y += height;
+  function identification() {
+    const identity = ['nome','tutor','especie','raca','sexo','idade','data','veterinario','clinica'].filter(key => data[key]);
+    const column = width / 3;
+    for (let i = 0; i < identity.length; i += 3) {
+      const cells = identity.slice(i, i + 3).map(key => ({
+        label: (rx ? radiographyFields : ultrasoundFields)[key][0], rows: lines(key === 'data' ? day(data[key]) : data[key], column - 22, 10)
+      }));
+      const height = 27 + Math.max(...cells.map(cell => cell.rows.length)) * 13;
+      room(height);
+      doc.rect(left, y, width, height).fill(soft);
+      cells.forEach(({ label, rows }, index) => {
+        const x = left + index * column + 10;
+        bold(label, x, y + 6, 9);
+        rows.forEach((row, j) => text(row, x, y + 20 + j * 13, 10));
+      });
+      y += height;
+    }
+    y += 12;
   }
-  y += 12;
+
+  const professional = [process.env.VET_LAUDO_PROFISSIONAL, process.env.VET_LAUDO_CRMV]
+    .filter(value => value?.trim()).flatMap(value => lines(value.trim(), width - 115, 10));
+  if (professional.length > 10) throw error('Confira a identificação profissional configurada.');
+  const block = 106 + professional.length * 14;
+  function professionalBlock() {
+    room(block);
+    rule(y);
+    bold('Identificação profissional', left, y + 12, 10);
+    professional.forEach((row, i) => text(row, left, y + 30 + i * 14, 10));
+    doc.rect(left, y + block - 25, 246, 1).fill('#B8A4C9');
+    text('Espaço reservado para assinatura', left, y + block - 18, 9, muted);
+    doc.roundedRect(left + width - 75, y + 12, 74, 74, 4).strokeColor('#B8A4C9').stroke();
+    text('QR Code', left + width - 57, y + 45, 9, muted);
+  }
+
+  function radiography() {
+    paragraph('Achados', data.achados);
+    paragraph('Conclusão', data.conclusao);
+    for (const [i, region] of (data.regioes ?? []).entries()) {
+      room(90);
+      const title = 'Região ' + (i + 1);
+      const named = region.regiao && title + '   /   ' + region.regiao;
+      if (named && doc.font('Helvetica-Bold').fontSize(11).widthOfString(named) <= width - 24) {
+        heading(named);
+      } else {
+        heading(title);
+        paragraph('Região examinada', region.regiao);
+      }
+      paragraph('Projeções realizadas', region.projecoes);
+      paragraph('Relatório descritivo', region.descricao);
+    }
+    paragraph('Impressão diagnóstica', data.impressao);
+    const place = [data.cidade, data.data_laudo && day(data.data_laudo)].filter(Boolean).join(', ');
+    if (place) {
+      const location = lines(place, width - 2, 11);
+      room(location.length * 15 + 14 + block);
+      for (const row of location) {
+        text(row, left, y, 11);
+        y += 15;
+      }
+      y += 14;
+    }
+    professionalBlock();
+    for (const image of images) {
+      page();
+      identification();
+      heading(`Radiografia ${image.ordem} de ${images.length}`);
+      // PDFKit scales the placement matrix only. Do not rasterize or resize the source.
+      doc.image(Buffer.from(image.bytes), left, y, {
+        fit: [width, end - y], align: 'center', valign: 'center'
+      });
+    }
+  }
+
+  page();
+  identification();
   paragraph('Indicação', data.indicacao);
+  if (rx) return radiography();
   paragraph('Condições do paciente', data.condicoes?.join('  /  '));
   paragraph('Achados', data.achados);
   paragraph('Conclusão', data.conclusao);
@@ -1791,10 +1891,6 @@ function ultrasoundPdf(doc, exam, data, images) {
     for (const [key, label] of sections) paragraph(label, data[key]);
   }
   paragraph('Impressão diagnóstica', data.impressao);
-  const professional = [process.env.VET_LAUDO_PROFISSIONAL, process.env.VET_LAUDO_CRMV]
-    .filter(value => value?.trim()).flatMap(value => lines(value.trim(), width - 115, 10));
-  if (professional.length > 10) throw error('Confira a identificação profissional configurada.');
-  const block = 106 + professional.length * 14;
   const notice = lines(interpretationNotice, width - 24, 9, 'Helvetica-Oblique');
   const height = 20 + notice.length * 13;
   room(height + (images.length ? 0 : 18 + block));
@@ -1817,14 +1913,7 @@ function ultrasoundPdf(doc, exam, data, images) {
     });
     y += 207;
   }
-  room(block);
-  rule(y);
-  bold('Identificação profissional', left, y + 12, 10);
-  professional.forEach((row, i) => text(row, left, y + 30 + i * 14, 10));
-  doc.rect(left, y + block - 25, 246, 1).fill('#B8A4C9');
-  text('Espaço reservado para assinatura', left, y + block - 18, 9, muted);
-  doc.roundedRect(left + width - 75, y + 12, 74, 74, 4).strokeColor('#B8A4C9').stroke();
-  text('QR Code', left + width - 57, y + 45, 9, muted);
+  professionalBlock();
 }
 
 async function buildReport(exam, images) {
@@ -1846,31 +1935,7 @@ async function buildReport(exam, images) {
     doc.on('end', () => size > 24 * 1024 * 1024
       ? reject(error('PDF muito grande. Reduza as imagens e salve novamente.', 413))
       : resolve(Buffer.concat(chunks)));
-    if (exam.tipo === 'Ultrassom') {
-      ultrasoundPdf(doc, exam, data, images);
-      doc.end();
-      return;
-    }
-    const header = title => {
-      doc.fillColor('#62268B').font('Helvetica-Bold').fontSize(12).text('ANIMAGEM    /    DIAGNÓSTICO POR IMAGEM');
-      doc.moveDown(0.7).fontSize(24).fillColor('#331549').text(title);
-      doc.font('Helvetica').fontSize(11).fillColor('#63576C').text(`Exame ${exam.id}     /     Revisão ${exam.revisao}     /     Modelo provisório`);
-      doc.moveDown(1.6);
-    };
-    header(model);
-    for (const [key, [label, max]] of Object.entries(reportFields)) {
-      if (!data[key]) continue;
-      if (doc.y > 730) doc.addPage();
-      doc.font('Helvetica-Bold').fillColor('#62268B').fontSize(11).text(label, { continued: max < 1000 });
-      doc.fillColor('#241C30').font('Helvetica').fontSize(12).text((max < 1000 ? '    ' : '') +
-        (key === 'data' ? day(data[key]) : data[key]), { lineGap: 3 });
-      doc.moveDown(0.65);
-    }
-    for (const image of images) {
-      doc.addPage();
-      header(model + '   /   Imagem ' + image.ordem);
-      doc.image(Buffer.from(image.bytes), 48, 150, { fit: [doc.page.width - 96, 620], align: 'center', valign: 'center' });
-    }
+    clinicalPdf(doc, exam, data, images);
     doc.end();
   });
 }
@@ -1921,6 +1986,33 @@ function reportEditor(images, limit) {
     message.textContent = 'Alterações não salvas. Salve para gerar o PDF atualizado.';
     message.className = 'muted';
     document.querySelector('#estado').textContent = 'Alterações não salvas';
+  }
+  const regions = form.querySelector('#regioes');
+  if (regions) {
+    const add = form.querySelector('#adicionar-regiao');
+    function refresh() {
+      [...regions.children].forEach((card, i) => {
+        card.querySelector('legend').textContent = 'Região ' + (i + 1);
+        card.querySelector('button').setAttribute('aria-label', 'Remover região ' + (i + 1));
+      });
+      add.disabled = regions.childElementCount >= Number(add.dataset.limit);
+    }
+    refresh();
+    add.onclick = () => {
+      regions.append(form.querySelector('#nova-regiao').content.cloneNode(true));
+      refresh();
+      regions.lastElementChild.querySelector('input').focus();
+      changed();
+    };
+    regions.onclick = event => {
+      const card = event.target.closest('button')?.closest('fieldset');
+      if (!card) return;
+      if ([...card.elements].some(field => field.value) && !confirm('Remover esta região e seu conteúdo do rascunho?')) return;
+      card.remove();
+      refresh();
+      add.focus();
+      changed();
+    };
   }
   window.addEventListener('beforeunload', event => {
     if (dirty) { event.preventDefault(); event.returnValue = true; }
@@ -2010,15 +2102,34 @@ function reportEditor(images, limit) {
 
 function reportInputs(exam, values) {
   const ultrasound = exam.tipo === 'Ultrassom';
-  const fields = ultrasound ? ultrasoundFields : reportFields;
+  const fields = ultrasound ? ultrasoundFields : radiographyFields;
   function input(key) {
     const [label, max] = fields[key];
     const value = esc(values[key] ?? '');
     return max >= 1000
       ? `<label class="full-width">${label}<textarea name="${key}" maxlength="${max}">${value.startsWith('\n') ? '\n' : ''}${value}</textarea></label>`
-      : `<label>${label}<input type="${key === 'data' ? 'date' : 'text'}" name="${key}" maxlength="${max}" value="${value}"></label>`;
+      : `<label>${label}<input type="${key === 'data' || key === 'data_laudo' ? 'date' : 'text'}" name="${key}" maxlength="${max}" value="${value}"></label>`;
   }
-  if (!ultrasound) return Object.keys(fields).map(input).join('');
+  if (!ultrasound) {
+    const regionCard = (item, index) => `<fieldset class="exam-form">
+      <legend>Região ${index + 1}</legend>
+      ${Object.entries(regionFields).map(([key, [label, max]]) => key === 'descricao'
+        ? `<label class="full-width">${label}<textarea name="${key}" maxlength="${max}">
+${esc(item[key] ?? '')}</textarea></label>`
+        : `<label>${label}<input name="${key}" maxlength="${max}" value="${esc(item[key] ?? '')}"></label>`).join('')}
+      <button type="button" class="button-secondary">Remover região</button>
+    </fieldset>`;
+    const regions = values.regioes?.length ? values.regioes : [{}];
+    const legacy = ['achados', 'conclusao'].filter(key => values[key]);
+    return `${['nome','tutor','especie','raca','sexo','idade','veterinario','data','indicacao'].map(input).join('')}
+      ${legacy.length ? `<h3 class="full-width report-heading">Texto do rascunho anterior</h3>${legacy.map(input).join('')}` : ''}
+      <h3 class="full-width report-heading">Regiões e projeções</h3>
+      <input type="hidden" name="editar_regioes" value="1">
+      <div class="full-width" id="regioes">${regions.map(regionCard).join('')}</div>
+      <template id="nova-regiao">${regionCard({}, 0)}</template>
+      <button type="button" class="full-width button-secondary" id="adicionar-regiao" data-limit="${regionLimit}">Adicionar região</button>
+      ${input('impressao')}${input('cidade')}${input('data_laudo')}`;
+  }
   const legacy = ['achados', 'conclusao'].filter(key => values[key]);
   return `${['nome','tutor','especie','raca','sexo','veterinario','data','idade','clinica','indicacao'].map(input).join('')}
     <fieldset class="full-width"><legend>Condições do paciente</legend>
@@ -2040,7 +2151,7 @@ function reportPage(exam, images) {
   const rev = exam.revisao;
   return page('Montar laudo', `<section class="pet-form">
     <div class="chart-heading"><h2>${models.get(exam.tipo)}</h2><strong id="estado">${rev ? 'Revisão ' + rev + ' salva' : 'Novo rascunho'}</strong></div>
-    <p><a href="${path}">Prontuário Nº ${exam.id}</a> · ${exam.tipo === 'Ultrassom' ? 'Relatório abdominal · A4' : 'Modelo provisório'}</p>
+    <p><a href="${path}">Prontuário Nº ${exam.id}</a> · ${exam.tipo === 'Ultrassom' ? 'Relatório abdominal · A4' : 'Laudo radiográfico · A4'}</p>
     <p id="pdf">${rev ? `<a class="button" href="${path}/montador/previa?revisao=${rev}" target="_blank" rel="noopener">Pré-visualizar PDF</a>
       <a class="button button-secondary" href="${path}/montador/baixar?revisao=${rev}">Baixar PDF</a>` : 'Salve o rascunho para gerar a prévia e baixar o PDF.'}</p>
     <h3>Identificação do exame</h3>
