@@ -118,6 +118,8 @@ test('Prévia e download idênticos, publicação manual A03 sem transformação
   assert.equal((await call(preview)).status, 409);
   const data = form(0, [png, jpg]);
   data.set('nome', 'Apenas no laudo');
+  data.set('rins', 'Texto fictício. '.repeat(240));
+  data.set('figado', 'Texto fictício. '.repeat(240));
   data.set('conclusao', 'Parágrafo fictício. '.repeat(180));
   assert.equal((await call(path, data)).status, 204);
   const a = await call(preview), b = await call(download);
@@ -159,7 +161,7 @@ test('Recusa formatos adulterados, excessos, datas inválidas e campos externos'
   const oversized = Buffer.alloc(4194305);
   const large = Buffer.concat([jpg.subarray(0,-2), Buffer.alloc(3500000), jpg.subarray(-2)]);
   for (const items of [[corrupt], [jpg.subarray(0)], [Buffer.from('inválido')], [oversized],
-    Array(9).fill(png), Array(5).fill(large), [1,1]]) {
+    Array(17).fill(png), Array(5).fill(large), [1,1]]) {
     assert.equal((await call(path, form(0, items))).status, 400);
   }
   for (const values of [{ valor_centavos: 1 }, { animal: 2 }, { data: '2025-02-29' }, { achados: 'a'.repeat(12001) }]) {
@@ -176,4 +178,40 @@ test('Falha ao inserir imagem reverte texto, imagens e revisão juntos', async t
   assert.equal((await call(path, form(1, [png]))).status, 500);
   assert.deepEqual(rows('laudo_rascunhos'), before);
   assert.deepEqual(Buffer.from(rows('laudo_rascunho_imagens')[0].bytes), jpg);
+});
+
+test('Texto livre v6 permanece integral, sem classificação, mesmo ao editar novos campos', async t => {
+  const { db, call, rows } = await setup(t);
+  const previous = { nome: 'Sol', achados: 'Rins < & >\r\n'.repeat(1000), conclusao: 'A'.repeat(4000) };
+  db.prepare('INSERT INTO laudo_rascunhos VALUES(1,5,?,CURRENT_TIMESTAMP)').run(JSON.stringify(previous));
+  const page = await (await call(path)).text();
+  assert.match(page, /Rins &lt; &amp; &gt;/);
+  assert.match(page, /name="rins"[^>]*><\/textarea>/);
+  const data = form(5);
+  data.set('achados', previous.achados);
+  data.set('conclusao', previous.conclusao);
+  data.set('condicoes', 'Jejum de sólidos');
+  data.set('impressao', 'Texto manual');
+  assert.equal((await call(path, data)).status, 204);
+  const saved = JSON.parse(rows('laudo_rascunhos')[0].dados);
+  assert.deepEqual(saved, { ...previous, condicoes: ['Jejum de sólidos'], impressao: 'Texto manual' });
+  assert.equal((await call(path, { revisao: 6, condicoes: 'Inválido' })).status, 400);
+  assert.equal((await call(path, { revisao: 6, rins: 'a'.repeat(4001) })).status, 400);
+  assert.equal(rows('laudo_rascunhos')[0].revisao, 6);
+});
+
+test('Radiografia mantém oito imagens, os campos originais e o modelo provisório', async t => {
+  const { call } = await setup(t);
+  const rx = '/exames/2/montador';
+  assert.doesNotMatch(await (await call(rx)).text(), /Condições do paciente|name="rins"/);
+  assert.equal((await call(rx, { revisao: 0, rins: 'Texto' })).status, 400);
+  assert.equal((await call(rx, form(0, Array(9).fill(png)))).status, 400);
+  assert.equal((await call(rx, form(0, Array(8).fill(png)))).status, 204);
+  const response = await call(rx + '/previa?revisao=1');
+  const task = getDocument({ data: new Uint8Array(await response.arrayBuffer()), useSystemFonts: true });
+  const pdf = await task.promise;
+  assert.equal(pdf.numPages, 9);
+  const first = await (await pdf.getPage(1)).getTextContent();
+  assert.match(first.items.map(i => i.str).join(' '), /Modelo provisório/);
+  await task.destroy();
 });

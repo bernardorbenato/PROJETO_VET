@@ -178,7 +178,7 @@ test('230bad5, backup, restauração, preservação e reexecução', async t => 
   }
   const db = await s.start();
   assert.deepEqual(s.snapshot(), before);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
   assert.equal(db.prepare('PRAGMA index_list(animais)').all().length, 1);
   assert.equal(db.prepare('PRAGMA index_list(exames)').all().length, 2);
   const ids = s.identities();
@@ -343,7 +343,7 @@ for (const [label, sql, error] of [
   ['tabela incompatível', 'CREATE TABLE exame_identificacao(exame_id TEXT)', /parcial/],
   ['versão incompleta', 'PRAGMA user_version=1', /incompatível/],
   ['sem unicidade', '', /Restrições cadastrais/],
-  ['versão futura', 'PRAGMA user_version=7', /desconhecida/]
+  ['versão futura', 'PRAGMA user_version=8', /desconhecida/]
 ]) {
   test('Recusa sem sobrescrita ou exposição de nomes — ' + label, async t => {
     const s = await sandbox(t);
@@ -428,14 +428,14 @@ test('Formatação SQL equivalente conserva a identificação em reinicializaç�
   }
 });
 
-test('Versão 1 preserva snapshots e revisões na migração e no reinício da versão 6', async t => {
+test('Versão 1 preserva snapshots e revisões na migração e no reinício da versão 7', async t => {
   const s = await sandbox(t);
   seed(s.open());
   const db = await s.start();
   db.exec("DROP TABLE laudo_rascunho_imagens; DROP TABLE laudo_rascunhos; DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; DROP TABLE animal_detalhes; PRAGMA user_version=1; UPDATE animais SET nome='Novo', cadastro_revisao=4 WHERE id=1");
   const before = [s.rows('animais'), s.identities(), s.snapshot()];
   const upgraded = await s.start();
-  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 7);
   assert.deepEqual(s.rows('animal_detalhes'), []);
   upgraded.exec("INSERT INTO animal_detalhes(animal_id, especie) VALUES(1, 'Canina')");
   for (const id of [1, 999]) {
@@ -461,7 +461,7 @@ test('Migração v1 inválida reverte tabela e versão e recusa estrutura parcia
   await s.start(/incompatível na tabela animal_detalhes/);
 });
 
-test('Versão 2 para 6 mantém cadastro e exames, usa o último ID e preserva a cadeia no reinício', async t => {
+test('Versão 2 para 7 mantém cadastro e exames, usa o último ID e preserva a cadeia no reinício', async t => {
   const s = await sandbox(t);
   const db = await s.start();
   await s.order({ nome: 'Sol', tutor: 'Elizabeth', telefone: '00000000001' });
@@ -469,7 +469,7 @@ test('Versão 2 para 6 mantém cadastro e exames, usa o último ID e preserva a 
   const state = () => [s.snapshot(), s.rows('animais'), s.identities(), s.rows('animal_detalhes')];
   const before = state();
   const migrated = await s.start();
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 7);
   assert.deepEqual(state(), before);
   assert.deepEqual(s.rows('animal_situacao_historico'), []);
   assert.match(await s.html('/animais'), /Sol/);
@@ -485,7 +485,7 @@ test('Versão 2 para 6 mantém cadastro e exames, usa o último ID e preserva a 
   s.check();
 });
 
-test('Falha da versão 2 para 6 reverte eventos, índice, gatilhos e versão', async t => {
+test('Falha da versão 2 para 7 reverte eventos, índice, gatilhos e versão', async t => {
   const s = await sandbox(t);
   const db = await s.start();
   db.exec('DROP TABLE laudo_rascunho_imagens; DROP TABLE laudo_rascunhos; DROP TABLE estornos; DROP TABLE recebimentos; DROP TABLE clinicas; DROP TABLE animal_situacao_historico; PRAGMA user_version=2; DROP INDEX exames_baixa_id_unico');
@@ -497,7 +497,7 @@ test('Falha da versão 2 para 6 reverte eventos, índice, gatilhos e versão', a
   await s.start(/parcial/);
 });
 
-test('Versão 6 rejeita correção que não restaura a situação anterior', async t => {
+test('Versão 7 rejeita correção que não restaura a situação anterior', async t => {
   const s = await sandbox(t);
   const db = await s.start();
   await s.order({ nome: 'Sol', tutor: 'Elizabeth', telefone: '00000000001' });
@@ -507,7 +507,7 @@ test('Versão 6 rejeita correção que não restaura a situação anterior', asy
   await s.start(/inconsistente no histórico/);
 });
 
-test('Versão 3 para 6 preserva registros e não infere contas a partir dos exames', async t => {
+test('Versão 3 para 7 preserva registros e não infere contas a partir dos exames', async t => {
   const s = await sandbox(t);
   seed(s.open());
   const db = await s.start();
@@ -515,7 +515,7 @@ test('Versão 3 para 6 preserva registros e não infere contas a partir dos exam
   const before = [s.snapshot(), s.identities(), s.rows('animais'), s.rows('animal_situacao_historico')];
   for (let i = 0; i < 2; i++) {
     const current = await s.start();
-    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 6);
+    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 7);
     assert.deepEqual(s.rows('clinicas'), []);
     assert.deepEqual([s.snapshot(), s.identities(), s.rows('animais'), s.rows('animal_situacao_historico')], before);
     s.check();
@@ -542,7 +542,7 @@ test('RF09 importa apenas baixas documentadas e correções uma vez, sem atribui
   const before = s.snapshot();
   for (let i = 0; i < 2; i++) {
     const current = await s.start();
-    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 6);
+    assert.equal(current.prepare('PRAGMA user_version').get().user_version, 7);
     assert.deepEqual(s.snapshot(), before);
     const receipts = s.rows('recebimentos');
     assert.equal(receipts.length, 2);
@@ -579,7 +579,7 @@ test('Montador migra v5 uma vez e mantém os registros e o rascunho no reinício
   db.exec('DROP TABLE laudo_rascunho_imagens; DROP TABLE laudo_rascunhos; PRAGMA user_version=5');
   const before = s.snapshot();
   const next = await s.start();
-  assert.equal(next.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(next.prepare('PRAGMA user_version').get().user_version, 7);
   assert.deepEqual(s.snapshot(), before);
   assert.deepEqual(s.rows('laudo_rascunhos'), []);
   next.exec("INSERT INTO laudo_rascunhos VALUES(1,1,'{}',CURRENT_TIMESTAMP)");
@@ -601,4 +601,49 @@ test('Montador reverte a migração v5 e recusa estrutura parcial', async t => {
   assert.deepEqual(s.rows('sqlite_schema'), before);
   failed.exec('CREATE TABLE laudo_rascunhos(id TEXT)');
   await s.start(/parcial/);
+});
+
+async function versionSix(s) {
+  seed(s.open());
+  const db = await s.start();
+  db.exec(`DROP TABLE laudo_rascunho_imagens;
+    CREATE TABLE laudo_rascunho_imagens (
+      exame INTEGER NOT NULL REFERENCES laudo_rascunhos(exame),
+      ordem INTEGER NOT NULL CHECK (ordem BETWEEN 1 AND 8),
+      tipo TEXT NOT NULL CHECK (tipo IN ('image/png','image/jpeg')),
+      bytes BLOB NOT NULL CHECK (length(bytes) BETWEEN 1 AND 4194304),
+      PRIMARY KEY (exame, ordem)
+    );
+    INSERT INTO laudo_rascunhos VALUES(1,4,'{"achados":"Texto anterior"}',CURRENT_TIMESTAMP);
+    INSERT INTO laudo_rascunho_imagens VALUES(1,8,'image/png',x'010203');
+    PRAGMA user_version=6`);
+  return db;
+}
+
+test('v6 para v7 preserva JSON, revisão, bytes e ordem, inclusive ao reiniciar', async t => {
+  const s = await sandbox(t);
+  await versionSix(s);
+  const snapshot = () => [s.snapshot(), s.rows('laudo_rascunhos'), s.rows('laudo_rascunho_imagens')];
+  const before = snapshot();
+  for (let i = 0; i < 2; i++) {
+    const db = await s.start();
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  }
+});
+
+test('v7 reverte a reconstrução se a validação final falhar e recusa esquema v6 adulterado', async t => {
+  const s = await sandbox(t);
+  const db = await versionSix(s);
+  db.exec('DROP INDEX exames_baixa_id_unico');
+  const before = s.rows('sqlite_schema');
+  const images = s.rows('laudo_rascunho_imagens');
+  const failed = await s.start(/Unicidade/);
+  assert.deepEqual(s.rows('sqlite_schema'), before);
+  assert.deepEqual(s.rows('laudo_rascunho_imagens'), images);
+  assert.equal(failed.prepare('PRAGMA user_version').get().user_version, 6);
+  failed.exec('ALTER TABLE laudo_rascunho_imagens ADD COLUMN extra TEXT');
+  await s.start(/incompatível/);
 });

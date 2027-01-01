@@ -138,13 +138,17 @@ O prontuário e a página do laudo mostram o nome para as contas que já podem c
 
 ## Montar laudo (RF07/RF08)
 
-Na conta **Veterinária**, abra um exame aguardando laudo e escolha **Montar laudo**. O modelo provisório depende da modalidade. Confira os nomes históricos do pedido, os dados complementares atuais e a indicação. Ajustes nessa cópia só afetam o laudo. Com nascimento e data de realização conhecidos, a idade inicial corresponde à data do exame. Uma estimativa conserva sua referência. Se alterar a data, confira e preencha novamente a idade. Achados e conclusão são manuais.
+Na conta **Veterinária**, abra um exame aguardando laudo e escolha **Montar laudo**. A modalidade seleciona o relatório abdominal de ultrassonografia ou o modelo provisório de radiografia. Confira os nomes históricos do pedido, os dados complementares atuais e a indicação. Ajustes nessa cópia só afetam o laudo. Com nascimento e data de realização conhecidos, a idade inicial corresponde à data do exame. Uma estimativa conserva sua referência. Se alterar a data, confira e preencha novamente a idade. Achados e conclusão são manuais.
 
-Adicione até oito imagens JPEG ou PNG (8 bits, sem entrelaçamento, tons de cinza ou RGB, com ou sem transparência), até 8 megapixels e 4 MB cada, 16 MB no total. Amplie pela miniatura, use **Subir**, **Descer** ou **Remover** e escolha **Salvar rascunho**. É preciso JavaScript. Só a última revisão fica disponível. Se houver conflito, copie as alterações locais que deseja manter antes de recarregar.
+No **Ultrassom**, marque apenas as condições conhecidas e preencha os campos por órgão, as observações e a impressão diagnóstica. Achados e conclusão de rascunhos anteriores continuam editáveis em separado. Os campos vazios não geram descrições clínicas. O PDF A4 numera as páginas, preserva a ordem das imagens em duas colunas e reserva espaços sem assinatura nem QR Code ativo.
+
+A marca do laudo usa o JPEG privado em `.local/branding/animagem.jpeg` junto ao servidor. Sem esse recurso, o cabeçalho usa texto. Configure o nome profissional e o registro somente no ambiente autorizado, em `VET_LAUDO_PROFISSIONAL` e `VET_LAUDO_CRMV`. Valores ausentes ficam em branco. Confira esses dados na prévia antes de publicar. Se a configuração privada mudar, gere novamente a prévia e o download. Não versione referências, credenciais, marca, identificação profissional nem PDFs.
+
+Adicione até **16 imagens no ultrassom** ou **8 na radiografia**. Use JPEG ou PNG (8 bits, sem entrelaçamento, tons de cinza ou RGB, com ou sem transparência), até 8 megapixels e 4 MB cada, 16 MB no total. Amplie pela miniatura, use **Subir**, **Descer** ou **Remover** e escolha **Salvar rascunho**. É preciso JavaScript. Só a última revisão fica disponível. Se houver conflito, copie as alterações locais que deseja manter antes de recarregar.
 
 **Pré-visualizar PDF** e **Baixar PDF** geram a mesma revisão salva pelo PDFKit. Se o PDF exceder 24 MB, reduza as imagens. Confira o arquivo e, separadamente, use **Anexar e publicar laudo** no prontuário. Também é possível enviar um PDF externo. As imagens do rascunho entram no PDF, sem criar anexos avulsos. Após a publicação, o montador fica bloqueado.
 
-A versão 6 adiciona duas tabelas de rascunhos e imagens. Antes de atualizar qualquer ambiente existente siga **Atualização segura**. Para testar em ambiente isolado use `node --test tests/montador-laudos.test.mjs tests/migracao-cadastral.test.mjs`.
+A versão 6 adiciona duas tabelas de rascunhos e imagens. A versão 7 amplia o limite de ordem das imagens de 8 para 16 sem converter os textos anteriores. Antes de atualizar qualquer ambiente existente siga **Atualização segura**. Para testar em ambiente isolado use `node --test tests/montador-laudos.test.mjs tests/modelo-ultrassonografia.test.mjs tests/migracao-cadastral.test.mjs`.
 
 ## Publicação e substituição de PDFs (A03)
 
