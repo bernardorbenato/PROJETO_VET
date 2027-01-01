@@ -27,7 +27,7 @@ A correção A03 foi recuperada e validada localmente em dezembro de 2026 a part
 ### Funcionalidades disponíveis
 
 - **Veterinária** — Cadastro e busca de tutores, cadastro independente e consulta de pets, reutilização de animais, pedidos de ultrassom e raio-X, identificação opcional do veterinário solicitante, prontuário, histórico, publicação de PDF e imagens e substituição do PDF.
-- **Clínicas e autônomos** — Consulta dos próprios exames publicados, com histórico autorizado e acesso aos respectivos arquivos. O modo local inclui quatro contas. O piloto habilita apenas a veterinária e uma clínica.
+- **Clínicas e autônomos** — Consulta dos próprios exames publicados, com histórico autorizado e acesso aos respectivos arquivos. O modo local começa com quatro contas. O piloto começa com a veterinária e uma clínica.
 - **Atendimento direto** — A veterinária pode registrar o pedido e publicar o laudo. O tutor não tem login.
 - **Financeiro da veterinária** — Conferência, fechamento por clínica e mês de realização, baixa de um ou mais exames, correção individual com histórico e exportação mensal em PDF.
 
@@ -63,7 +63,7 @@ A suíte de pets acrescenta 11 subtestes e um teste principal aos 66 anteriores.
 
 ### Fundamentos cadastrais (RF02, Fase 02-B.1)
 
-Antes de aceitar requisições, o servidor ativa as chaves estrangeiras e executa a inicialização em uma transação `BEGIN IMMEDIATE`. Bancos novos e bases anteriores com `PRAGMA user_version = 0` passam pelas versões 1 e 2 antes da versão 3. Bancos nas versões 1 e 2 avançam sem repetir a captura. Em cada inicialização o servidor confere as oito tabelas da aplicação e a unicidade da baixa, executa `foreign_key_check` e verifica responsáveis atuais, revisões cadastrais e identificações existentes. Essas verificações podem percorrer registros e índices, sem carregar o conteúdo dos anexos. Um animal sem tutor ou um vínculo histórico com outro responsável interrompe a inicialização. Os nomes históricos podem diferir dos atuais. Versões desconhecidas, migrações parciais ou definições incompatíveis interrompem a inicialização. Consulte o [procedimento de backup e reversão](../README.md#atualização-segura).
+Antes de aceitar requisições, o servidor ativa as chaves estrangeiras e executa a inicialização em uma transação `BEGIN IMMEDIATE`. Bancos novos e bases anteriores com `PRAGMA user_version = 0` passam pelas versões 1 e 2 antes das versões 3 e 4. Bancos nas versões 1, 2 e 3 avançam sem repetir a captura. Em cada inicialização o servidor confere as nove tabelas da aplicação e a unicidade da baixa, executa `foreign_key_check` e verifica responsáveis atuais, revisões cadastrais e identificações existentes. Essas verificações podem percorrer registros e índices, sem carregar o conteúdo dos anexos. Um animal sem tutor ou um vínculo histórico com outro responsável interrompe a inicialização. Os nomes históricos podem diferir dos atuais. Versões desconhecidas, migrações parciais ou definições incompatíveis interrompem a inicialização. Consulte o [procedimento de backup e reversão](../README.md#atualização-segura).
 
 - `tutores.cadastro_revisao` e `animais.cadastro_revisao` são inteiros não negativos, obrigatórios, iniciados em zero. A revisão do tutor controla a edição concorrente. A do animal permanece reservada. A unicidade de nome e telefone permanece.
 - A comparação das declarações SQL preserva os valores literais e ignora espaços, comentários e diferenças entre maiúsculas e minúsculas nas palavras-chave. Aceita as definições previstas pelo projeto, inclusive o formato financeiro antigo testado. Uma estrutura personalizada pode exigir revisão mesmo que seja equivalente. Não há reparo automático de dados inconsistentes.
@@ -97,15 +97,21 @@ O formulário de exames só oferece pets ativos. O servidor verifica a situaçã
 
 A pesquisa por GET usa `busca` em Pets e Tutores. O servidor restringe essas rotas à veterinária e combina a situação vigente do pet com a pesquisa. Funções SQLite registradas na conexão normalizam nomes e telefones para comparação parcial literal com parâmetros vinculados. Apenas entradas com dígitos e caracteres de formatação telefônica podem pesquisar o telefone. A normalização não altera os cadastros e pode exigir varredura das linhas em bases maiores.
 
-No painel, `tipo` aceita Todos, Ultrassom e Raio-X. A consulta mantém a restrição de publicação e conta solicitante para perfis externos, independentemente da modalidade. O filtro não modifica prontuários ou o Financeiro. A versão do banco permanece 3.
+No painel, `tipo` aceita Todos, Ultrassom e Raio-X. A consulta mantém a restrição de publicação e conta solicitante para perfis externos, independentemente da modalidade. O filtro não modifica prontuários ou o Financeiro. A pesquisa não exige migração.
+
+### Cadastro de clínicas (Fase 04)
+
+O SQLite versão 4 acrescenta a tabela `clinicas` vazia. Nenhum exame gera uma conta. As contas originais permanecem nas configurações de cada modo. A tabela guarda nome, ambiente, criação em UTC, login único normalizado, identificador aleatório estável e hash scrypt com salt individual. A abertura recusa ambiente divergente ou estrutura inválida. A senha de demonstração não autentica novas clínicas.
+
+Somente a veterinária cadastra e lista clínicas. A transação verifica colisões e insere o cadastro. Após o commit, o processo atualiza os seletores de pedidos e do Financeiro. Ao reiniciar, reconstrói a lista pelo banco. A sessão usa o ID interno. A autorização de leitura continua exigindo publicação e correspondência exata da conta solicitante para cada exame, inclusive histórico e arquivos. O acesso digitado não lista clínicas, limita tentativas e usa mensagem genérica para credenciais incorretas.
 
 ### Evolução planejada da Animagem 2.0
 
-O plano inclui cadastro de clínicas e pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
+O plano inclui pagamentos parciais ou mistos. Também prevê dois modelos de laudo, assinatura em plataforma externa e acesso confidencial do tutor ao documento publicado por QR Code. O Financeiro permanece exclusivo da veterinária.
 
 ## Piloto remoto com dados fictícios
 
-O piloto está preparado localmente para uma veterinária responsável e uma clínica, com banco exclusivo e somente dados fictícios. A demonstração local mantém suas quatro contas e o banco existente; o modo piloto habilita apenas `admin` e `ekovet`, sem cadastro público de contas. Os identificadores são estáveis para preservar os vínculos de propriedade dos exames; o rótulo da clínica é configurável. Os demais perfis permanecem no produto e nos testes de demonstração, sem login habilitado no piloto.
+O piloto está preparado localmente para uma veterinária responsável e uma clínica, com banco exclusivo e somente dados fictícios. A demonstração local mantém suas quatro contas e o banco existente; o modo piloto habilita inicialmente `admin` e `ekovet`, sem cadastro público de contas. Os identificadores são estáveis para preservar os vínculos de propriedade dos exames; o rótulo da clínica é configurável. Os demais perfis permanecem no produto e nos testes de demonstração, sem login habilitado no piloto.
 
 Cada uma das duas pessoas recebe uma senha independente, gerada no computador, e o serviço recebe somente hashes scrypt com salt aleatório em configuração privada. A senha pública de demonstração não vale no piloto. Configuração obrigatória ausente, origem sem HTTPS, hash inválido ou da senha antiga e caminho de banco fora do disco impedem a inicialização. O piloto valida a origem HTTPS configurada em todos os POSTs, inclusive login e saída; não confia em cabeçalhos de proxy para autorizar a operação. Cookies são restritos ao host, Secure, HttpOnly e SameSite=Strict; sessões expiram em oito horas ou ao sair/reiniciar, e tentativas de login são limitadas.
 

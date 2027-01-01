@@ -38,7 +38,7 @@ node --check server.mjs
 npm test
 ```
 
-A suíte de 123 testes inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
+A suíte inclui três verificações do login com arquivos fictícios ou ausentes. Ela cria cópias temporárias e bancos fictícios. O subprocesso do piloto usa a configuração de rede descrita na [seção do piloto](#configuração-e-credenciais). As demonstrações particulares com dados pré-carregados ficam fora do repositório e são independentes da execução local.
 
 ### Primeiro teste manual
 
@@ -48,6 +48,16 @@ A senha comum das contas locais está definida no trecho de demonstração da fu
 2. Saia e entre como Ekovet. Abra o exame e o PDF.
 3. Entre como Outra clínica e tente abrir o mesmo endereço de exame e de arquivo. Ambos devem retornar 404.
 4. Volte à conta Veterinária, abra o histórico do animal e registre outro exame usando o cadastro existente.
+
+## Cadastro de clínicas
+
+Na conta **Veterinária**, abra **Clínicas**, informe nome, login e uma senha exclusiva com confirmação. Use apenas dados fictícios. O nome aceita até 100 caracteres. O login tem de 3 a 40 caracteres, começa com letra ou número e aceita letras sem acento, números, ponto, hífen e sublinhado. Maiúsculas e minúsculas são equivalentes. Os identificadores originais e o prefixo `cli_` são reservados. A senha deve ter de 12 a 256 caracteres e ser diferente da senha de demonstração.
+
+Após salvar, confira a nova conta em **Exames → Novo exame** e **Financeiro**. O portal mostra nome e login nos seletores administrativos. Confira ambos antes de vincular o pedido. Cada cadastro cria uma conta compartilhada. Não há recuperação de senha nesta etapa.
+
+Para testar, abra uma janela privativa e escolha **Entrar com login de clínica**. A nova clínica usa as credenciais cadastradas e vê apenas seus exames publicados, históricos autorizados e arquivos correspondentes. As contas originais continuam no seletor inicial. A senha das novas contas não é exibida após o cadastro. Proteja as cópias do banco, que agora incluem hashes de acesso.
+
+Execute `node --test tests/cadastro-clinicas.test.mjs` para testar os dois modos com dados fictícios.
 
 ## Pesquisas e filtros
 
@@ -188,7 +198,7 @@ Esta entrega prepara o piloto com **somente dados fictícios**, sem criar servi�
 
 ### Configuração e credenciais
 
-O modo **piloto** não usa as credenciais de demonstração. Mantém os IDs `admin` (veterinária responsável) e `ekovet` (clínica piloto), preservando a propriedade dos exames; o nome da clínica é configurável. Outra clínica e veterinário autônomo não são contas habilitadas nesse modo. Não há cadastro público de contas. Não copie o banco local para o piloto: o serviço começa com um banco separado, alimentado exclusivamente com dados fictícios.
+O modo **piloto** não usa as credenciais de demonstração. Mantém os IDs `admin` (veterinária responsável) e `ekovet` (clínica piloto), preservando a propriedade dos exames; o nome da clínica é configurável. As contas extras de demonstração não são habilitadas nesse modo. A veterinária pode cadastrar novas clínicas no próprio piloto. Não há cadastro público de contas. Não copie o banco local para o piloto: o serviço começa com um banco separado, alimentado exclusivamente com dados fictícios.
 
 Variáveis do serviço (nenhum segredo deve ser incluído no Git):
 
@@ -235,7 +245,7 @@ O comando verifica a origem e a cópia e recusa sobrescrever um banco existente.
 
 Instale com `npm ci` no Node 26.14.0 e rode `node --test`, `node --check server.mjs` e `git diff --check`. A suíte `tests/piloto.test.mjs` cria uma cópia em `.cache/`, usa as dependências do projeto pela resolução normal do Node e simula o disco persistente com banco isolado. Os testes HTTP usam a origem HTTPS fictícia configurada e enviam o cookie manualmente ao servidor interno; isso não substitui a validação do HTTPS e do cookie pelo navegador na Render.
 
-A suíte cobre configuração obrigatória, senha antiga, somente duas contas, cookies, origem dos POSTs, expiração, saída, limitação de tentativas, cadastro, publicação, Financeiro, exportação, reinício, backup e restauração. Insere no banco um exame de outro solicitante sem habilitar sua conta: a clínica recebe 404 no prontuário, laudo e arquivos diretos. Um exame próprio ainda não publicado também retorna 404. A veterinária pode administrá-los; a clínica não altera cadastros, laudos ou finanças. Sem sessão, links protegidos retornam 401. As suítes anteriores continuam cobrindo substituição de PDF, histórico, correção de baixa e totais.
+A suíte cobre configuração obrigatória, senha antiga, duas contas iniciais, cookies, origem dos POSTs, expiração, saída, limitação de tentativas, cadastro, publicação, Financeiro, exportação, reinício, backup e restauração. Insere no banco um exame de outro solicitante sem habilitar sua conta: a clínica recebe 404 no prontuário, laudo e arquivos diretos. Um exame próprio ainda não publicado também retorna 404. A veterinária pode administrá-los; a clínica não altera cadastros, laudos ou finanças. Sem sessão, links protegidos retornam 401. As suítes anteriores continuam cobrindo substituição de PDF, histórico, correção de baixa e totais.
 
 Após a publicação remota ser aprovada e executada:
 

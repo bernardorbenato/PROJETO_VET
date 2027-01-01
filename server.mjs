@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parsePasswordHash, verifyPassword } from './scripts/piloto.mjs';
+import { hashPassword, parsePasswordHash, verifyPassword } from './scripts/piloto.mjs';
 
 const mode = process.env.VET_MODE ?? 'demo';
 if (!['demo', 'piloto'].includes(mode) ||
@@ -51,24 +51,29 @@ const db = new DatabaseSync(databasePath);
 db.exec('PRAGMA busy_timeout = 5000');
 db.exec('PRAGMA foreign_keys = ON');
 
-const accounts = new Map(pilot ? [['admin', 'Veterinária'], ['ekovet', clinicName]] : [
+const builtins = new Map(pilot ? [['admin', 'Veterinária'], ['ekovet', clinicName]] : [
   ['admin', 'Veterinária'],
   ['ekovet', 'Ekovet · teste'],
   ['outra-clinica', 'Outra clínica · teste'],
   ['vet-autonomo', 'Veterinário autônomo · teste']
 ]);
+const accounts = new Map(builtins);
+const clinicLogins = new Map();
+const optionLabel = (id, label) => clinicLogins.has(id) ? label + ' · ' + clinicLogins.get(id) : label;
 const sessions = new Map();
 const sessionLifetime = 8 * 60 * 60 * 1000;
 const cookieName = pilot ? '__Host-vet_piloto' : 'vet_teste';
 const cookieFlags = '; HttpOnly; SameSite=Strict; Path=/' + (pilot ? '; Secure' : '');
 const loginAttempts = new Map();
 let checkingPassword = false;
+const dummyHash = 'scrypt$32768$8$3$' + '0'.repeat(32) + '$' + '0'.repeat(64);
 
-async function authenticate(account, password) {
-  if (!pilot) return accounts.has(account) && password === 'teste-vet-2027';
+async function authenticate(account, password, typed) {
+  if (!typed && !pilot) return builtins.has(account) && password === 'teste-vet-2027' ? account : null;
   const now = performance.now();
   for (const [key, entry] of loginAttempts) if (entry.until <= now) loginAttempts.delete(key);
-  const key = accounts.has(account) ? account : 'desconhecida';
+  const login = typed && typeof account === 'string' ? account.trim().toLowerCase() : '';
+  const key = typed ? 'clinic:' + (validLogin(login) ? login : '') : builtins.has(account) ? account : 'desconhecida';
   for (const [bucket, maximum] of [[key, 5], ['total', 30]]) {
     const entry = loginAttempts.get(bucket);
     if (entry?.count >= maximum) throw error('Muitas tentativas. Aguarde 15 minutos e tente novamente.', 429);
@@ -82,11 +87,15 @@ async function authenticate(account, password) {
   checkingPassword = true;
   try {
     // Use the same expensive verification for unknown accounts; never trust forwarded IP headers.
+    const clinic = typed && validLogin(login)
+      ? get('SELECT id, senha_hash FROM clinicas WHERE login = ? AND ambiente = ?', login, mode) : null;
+    const id = typed ? clinic?.id : builtins.has(account) ? account : null;
+    const encoded = typed ? clinic?.senha_hash : passwordHashes.get(id);
     const valid = typeof password === 'string' && password.length <= 256 &&
-      await verifyPassword(password, passwordHashes.get(account) ?? passwordHashes.get('admin'));
-    if (!accounts.has(account) || password === 'teste-vet-2027' || !valid) return false;
+      await verifyPassword(password, encoded ?? passwordHashes.get('admin') ?? dummyHash);
+    if (!id || !encoded || !valid || password === 'teste-vet-2027') return null;
     loginAttempts.delete(key);
-    return true;
+    return id;
   } finally {
     checkingPassword = false;
   }
@@ -132,6 +141,7 @@ const iconPaths = {
   pets: 'M8 10.8c2-3 6-3 8 0l3 4.4c2.1 3.1-.7 6.4-4.1 5l-1.2-.5a4.5 4.5 0 0 0-3.4 0l-1.2.5c-3.4 1.4-6.2-1.9-4.1-5z M3.4 7.8c-2.6 1 .1 6 2 4.5s.1-5.2-2-4.5z M8 2.6c-2.7.5-1.7 6.2.8 5.4s1.7-5.9-.8-5.4z M16 2.6c2.7.5 1.7 6.2-.8 5.4s-1.7-5.9.8-5.4z M20.6 7.8c2.6 1-.1 6-2 4.5s-.1-5.2 2-4.5z',
   exams: 'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 2h6v5H9z M8 12h8 M8 16h5',
   tutors: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+  clinics: 'M4 21V4h16v17H4z M12 7v6 M9 10h6 M10 21v-5h4v5',
   finance: 'M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1 0-4 M21 12h-5a2.5 2.5 0 0 0 0 5h5z',
   ultrasound: 'M2 12h5l3-8 4 16 3-8h5',
   xray: 'M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M8 12h8 M12 8v8'
@@ -142,7 +152,7 @@ function icon(name) {
 
 function page(title, body, user, { access = false, active = 'exams', action = '' } = {}) {
   const navigation = user === 'admin'
-    ? [['/', 'Exames', 'exams'], ['/animais', 'Pets', 'pets'], ['/tutores', 'Tutores', 'tutors'], ['/financeiro', 'Financeiro', 'finance']]
+    ? [['/', 'Exames', 'exams'], ['/animais', 'Pets', 'pets'], ['/tutores', 'Tutores', 'tutors'], ['/clinicas', 'Clínicas', 'clinics'], ['/financeiro', 'Financeiro', 'finance']]
     : [['/', 'Exames', 'exams']];
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -342,7 +352,7 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
       .brand .icon { width: 28px; height: 28px; }
       .account { gap: 9px; flex-wrap: wrap; justify-content: flex-end; font-size: .85rem; }
       .account button { padding-inline: 11px; }
-      .site-nav.admin-nav { display: grid; grid-template-columns: repeat(4, auto); }
+      .site-nav.admin-nav { justify-content: center; }
       .site-nav a { justify-content: center; font-size: .86rem; padding-inline: 6px; }
       .site-nav .icon { display: none; }
       main { padding-inline: 14px; }
@@ -365,7 +375,7 @@ function page(title, body, user, { access = false, active = 'exams', action = ''
       .metric { padding: 12px 14px; }
     }
     @media (max-width: 380px) {
-      .site-nav.admin-nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .site-nav.admin-nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
       .exam-card { grid-template-columns: minmax(0,1fr); }
       .exam-card .button { justify-self: start; }
       .exam-copy .icon, .pet-summary .icon { display: none; }
@@ -686,7 +696,7 @@ function financePage(params) {
   const unconfirmed = all(`${examQuery}
     WHERE e.solicitante = ? AND e.financeiro_situacao = 'a_conferir' ORDER BY e.id DESC`, clinic);
   const options = [...accounts].filter(([id]) => clinicIds.has(id)).map(([id, label]) =>
-    `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(label)}</option>`).join('');
+    `<option value="${id}" ${id === clinic ? 'selected' : ''}>${esc(optionLabel(id, label))}</option>`).join('');
   const rows = exams.map(exam => `<tr><td>${exam.financeiro_situacao === 'em_aberto'
     ? `<input type="hidden" name="revisao_${exam.id}" value="${exam.financeiro_revisao}"><label><input type="checkbox" name="exames" value="${exam.id}">Selecionar exame ${exam.id}</label>` : '—'}</td>
     <td>${day(exam.data_exame)}</td><td><a href="/exames/${exam.id}">${esc(exam.nome)}</a></td>
@@ -1234,7 +1244,7 @@ function newExam(animalId, tutorId, form = new URLSearchParams(), message = '') 
   const options = animals.map(a =>
     `<option value="${a.id}" ${a.id === animalId ? 'selected' : ''}>#${a.id} · ${esc(a.nome)} · ${esc(a.tutor)}</option>`).join('');
   const requesters = [...accounts].filter(([id]) => id !== 'admin').map(([id, label]) =>
-    `<option value="${id}"${form.get('solicitante') === id ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    `<option value="${id}"${form.get('solicitante') === id ? ' selected' : ''}>${esc(optionLabel(id, label))}</option>`).join('');
   return `<section>${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
     <form class="exam-form" method="post" action="/exames">
     ${tutor ? `<input type="hidden" name="tutor_id" value="${tutor.id}"><strong class="full-width">Tutor · ${esc(tutor.nome)} · #${tutor.id}</strong>` : ''}
@@ -1561,6 +1571,95 @@ const correctionColumns = `id INTEGER PRIMARY KEY, exame INTEGER NOT NULL REFERE
   corrigido_em TEXT NOT NULL, responsavel TEXT NOT NULL, baixado_em_anterior TEXT NOT NULL,
   data_exame TEXT NOT NULL, valor_centavos INTEGER NOT NULL, solicitante TEXT NOT NULL, revisao_anterior INTEGER NOT NULL`;
 
+const reservedAccounts = new Set(['admin', 'ekovet', 'outra-clinica', 'vet-autonomo']);
+const validLogin = login => /^[a-z0-9][a-z0-9._-]{2,39}$/.test(login) &&
+  !reservedAccounts.has(login) && !login.startsWith('cli_');
+const clinicSchema = `CREATE TABLE clinicas (
+  id TEXT PRIMARY KEY NOT NULL,
+  nome TEXT NOT NULL CHECK (length(nome) BETWEEN 1 AND 100),
+  login TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  senha_hash TEXT NOT NULL,
+  ambiente TEXT NOT NULL CHECK (ambiente IN ('demo','piloto')),
+  criado TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`;
+
+function registerClinic(id, name, login) {
+  clinicLogins.set(id, login);
+  accounts.set(id, name);
+  clinicIds.add(id);
+}
+
+function loadClinics() {
+  for (const row of all('SELECT id, nome, login, senha_hash, ambiente FROM clinicas')) {
+    if (row.ambiente !== mode || !/^cli_[a-f0-9]{24}$/.test(row.id) || !validLogin(row.login) ||
+        !row.nome.trim() || /[\u0000-\u001f\u007f]/.test(row.nome)) {
+      throw new MigrationError('Estrutura ou ambiente incompatível no cadastro de clínicas.');
+    }
+    try { parsePasswordHash(row.senha_hash); }
+    catch { throw new MigrationError('Estrutura de credencial inválida em clínicas.'); }
+    registerClinic(row.id, row.nome, row.login);
+  }
+}
+
+function clinicPage(user, message = '', saved = false) {
+  const clinics = all('SELECT nome, login FROM clinicas ORDER BY nome, id');
+  const body = `<section class="pet-form"><h2>Nova clínica</h2>
+    <p>Uma conta compartilhada por clínica. O acesso libera apenas os exames publicados para essa conta.</p>
+    ${message ? `<p class="form-error" role="alert">${esc(message)}</p>` : ''}
+    ${saved ? '<p role="status">Clínica cadastrada. O acesso já está disponível.</p>' : ''}
+    <form class="exam-form" method="post" action="/clinicas">
+      <label>Nome da clínica<input name="nome" maxlength="100" required></label>
+      <label>Login<input name="login" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" required aria-describedby="login-info"></label>
+      <span class="full-width muted" id="login-info">Login de 3 a 40 caracteres. Comece com letra ou número. Use letras sem acento, números, ponto, hífen ou sublinhado.</span>
+      <label>Senha<input type="password" name="senha" minlength="12" maxlength="256" autocomplete="new-password" required aria-describedby="password-info"></label>
+      <label>Confirmar senha<input type="password" name="confirmacao" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+      <span class="full-width muted" id="password-info">Use de 12 a 256 caracteres e uma senha exclusiva para esta clínica.</span>
+      <button class="full-width">Cadastrar clínica</button>
+    </form></section>
+    <h2 class="section-heading">Clínicas cadastradas</h2>
+    ${clinics.map(c => `<article class="tutor-row"><strong>${esc(c.nome)}</strong> · Login · ${esc(c.login)}</article>`).join('') ||
+      '<article class="empty">Nenhuma clínica cadastrada pelo portal.</article>'}
+    <h2 class="section-heading">Clínicas preexistentes</h2>
+    ${[...builtins].filter(([id]) => clinicIds.has(id)).map(([, name]) =>
+      `<article class="tutor-row">${esc(name)} · Acesso pelo seletor de contas</article>`).join('')}`;
+  return page('Clínicas', body, user, { active: 'clinics' });
+}
+
+async function createClinic(req, res, user) {
+  const form = await formData(req);
+  try {
+    if ([...form].some(([key, value]) => !['nome', 'login', 'senha', 'confirmacao'].includes(key) ||
+        typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value))) throw error('Confira os campos da clínica.');
+    const name = field(form, 'nome', 100, 'Nome da clínica');
+    const login = field(form, 'login', 40, 'Login').toLowerCase();
+    if (!name || !validLogin(login)) throw error('Informe o nome e um login válido e não reservado.');
+    const password = form.get('senha');
+    if (form.getAll('senha').length !== 1 || form.getAll('confirmacao').length !== 1 ||
+        password.trim().length < 12 || password.length > 256 || password === 'teste-vet-2027' ||
+        password !== form.get('confirmacao') || password === name || password === login) {
+      throw error('Confira a senha e a confirmação. Não use a senha de demonstração.');
+    }
+    const id = 'cli_' + randomUUID().replaceAll('-', '').slice(0, 24);
+    const encoded = await hashPassword(password);
+    db.exec('BEGIN IMMEDIATE');
+    if (accounts.has(id) || get('SELECT 1 FROM clinicas WHERE login = ? OR id = ?', login, id) ||
+        get('SELECT 1 FROM exames WHERE solicitante = ? LIMIT 1', id) ||
+        get('SELECT 1 FROM correcoes_baixa WHERE solicitante = ? LIMIT 1', id)) {
+      throw error('Login ou identificador indisponível. Confira o cadastro.', 409);
+    }
+    const result = run('INSERT INTO clinicas (id, nome, login, senha_hash, ambiente) VALUES (?, ?, ?, ?, ?)',
+      id, name, login, encoded, mode);
+    if (result.changes !== 1) throw error('Não foi possível cadastrar a clínica.', 500);
+    db.exec('COMMIT');
+    registerClinic(id, name, login);
+  } catch (failure) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    return send(res, failure.status || 500, clinicPage(user,
+      failure.status ? failure.message : 'Não foi possível cadastrar a clínica. Tente novamente.'));
+  }
+  return redirect(res, '/clinicas?cadastro=salvo');
+}
+
 const situationSchema = `CREATE TABLE animal_situacao_historico (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   animal_id INTEGER NOT NULL REFERENCES animais(id),
@@ -1629,6 +1728,7 @@ function validateStructure() {
   requireTable('correcoes_baixa', `CREATE TABLE correcoes_baixa (${correctionColumns})`);
   requireTable('exame_identificacao', identitySchema);
   requireTable('animal_detalhes', detailsSchema);
+  requireTable('clinicas', clinicSchema);
   requireTable('animal_situacao_historico', situationSchema);
 
   // Some installations already had financial columns when the requesting vet
@@ -1674,7 +1774,7 @@ function validateLinks() {
 }
 
 function migrateIdentities(version) {
-  if ([1, 2, 3].includes(version)) return;
+  if ([1, 2, 3, 4].includes(version)) return;
   const tables = ['tutores', 'animais'];
   const existing = get("SELECT 1 FROM sqlite_schema WHERE name = 'exame_identificacao' COLLATE NOCASE");
   const revisions = tables.map(table => all(`PRAGMA table_info(${table})`)
@@ -1750,7 +1850,15 @@ try {
     db.exec('PRAGMA user_version = 2');
   }
   migrateSituations(version);
+  if (version < 4) {
+    if (get("SELECT 1 FROM sqlite_schema WHERE name = 'clinicas' COLLATE NOCASE")) {
+      throw new MigrationError('Estrutura parcial de clínicas.');
+    }
+    db.exec(clinicSchema);
+    db.exec('PRAGMA user_version = 4');
+  }
   validateStructure();
+  loadClinics();
   if (version >= 1) validateOwners();
   validateLinks();
   if (get(`WITH cadeia AS (
@@ -1786,14 +1894,18 @@ function localLogo() {
   return null;
 }
 
-function loginPage(message = '') {
+function loginPage(message = '', typed = false) {
   return page('Entrar', `<header><small>${pilot ? 'Piloto' : 'Ambiente de teste'}</small>
     <h1>Portal de Exames</h1><p>Use somente dados fictícios.</p></header>
     ${message ? `<p role="alert">${esc(message)}</p>` : ''}
-    <form method="post" action="/entrar"><label>Conta<select name="conta">
-    ${[...accounts].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
-    </select></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
-    <button>Entrar <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button></form>`, null, { access: true });
+    <form method="post" action="${typed ? '/entrar/clinica' : '/entrar'}">
+    ${typed ? '<label>Login da clínica<input name="login" autocomplete="username" autocapitalize="none" maxlength="40" required></label>'
+      : `<label>Conta<select name="conta">
+      ${[...builtins].map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
+      </select></label>`}
+    <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
+    <button>Entrar <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button></form>
+    <p>${typed ? '<a href="/">Voltar ao seletor de contas</a>' : '<a href="/entrar/clinica">Entrar com login de clínica</a>'}</p>`, null, { access: true });
 }
 
 const host = pilot ? '0.0.0.0' : process.env.VET_TEST_HOST || '127.0.0.1';
@@ -1820,11 +1932,14 @@ createServer(async (req, res) => {
       : req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
       throw error('Origem inválida.', 403);
     }
-    if (path === '/entrar' && req.method === 'POST') {
+    const typed = path === '/entrar/clinica';
+    if (typed && req.method === 'GET') return send(res, 200, loginPage('', true));
+    if ((path === '/entrar' || typed) && req.method === 'POST') {
       const form = await formData(req);
-      const account = form.get('conta');
-      if (form.getAll('conta').length !== 1 || form.getAll('senha').length !== 1 ||
-          !await authenticate(account, form.get('senha'))) throw error('Conta ou senha inválida.', 401);
+      const key = typed ? 'login' : 'conta';
+      const account = !url.search && form.getAll(key).length === 1 && form.getAll('senha').length === 1 &&
+        [...form.keys()].length === 2 && await authenticate(form.get(key), form.get('senha'), typed);
+      if (!account) throw error('Conta ou senha inválida.', 401);
       sessions.delete(token);
       const sessionToken = randomUUID();
       for (const [key, value] of sessions) if (value.expiresAt <= performance.now()) sessions.delete(key);
@@ -1834,6 +1949,13 @@ createServer(async (req, res) => {
     if (!user) {
       if (path !== '/' || req.method !== 'GET') throw error('Entre para acessar esta página.', 401);
       return send(res, 200, loginPage());
+    }
+    if (path === '/clinicas' && user === 'admin') {
+      if (req.method === 'GET') return send(res, 200, clinicPage(user, '', url.searchParams.get('cadastro') === 'salvo'));
+      if (req.method === 'POST') {
+        if (url.search) throw error('Envie apenas o formulário.');
+        return await createClinic(req, res, user);
+      }
     }
     if (path === '/sair' && req.method === 'POST') {
       sessions.delete(token);
@@ -1989,10 +2111,10 @@ createServer(async (req, res) => {
     }
     throw error('Página não encontrada.', 404);
   } catch (failure) {
-    if (req.method === 'POST' && req.url === '/entrar' && [401, 429].includes(failure.status)) {
-      return send(res, failure.status, loginPage(failure.message));
+    if (req.method === 'POST' && ['/entrar', '/entrar/clinica'].includes(req.url) && [401, 429].includes(failure.status)) {
+      return send(res, failure.status, loginPage(failure.message, req.url === '/entrar/clinica'));
     }
-    if (!failure.status) console.error(failure);
+    if (!failure.status && !/^\/(entrar|clinicas)/.test(req.url)) console.error(failure);
     send(res, failure.status || 500, page('Não foi possível concluir', `<p class="form-error" role="alert">${esc(failure.status ? failure.message : 'Erro interno.')}</p><a href="/">Voltar aos exames</a>`, user));
   }
 }).listen(port, host, () => console.log(pilot ? `Portal piloto disponível em ${publicOrigin}` : `Portal de teste disponível em http://${host}:${port}`));
